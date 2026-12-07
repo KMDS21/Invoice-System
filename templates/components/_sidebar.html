@@ -1,0 +1,52 @@
+{% import 'components/_icons.html' as ic %}
+{% set nav_main = [
+  ('home', '/', 'Dashboard', 'grid'),
+  ('new_invoice', '/invoice/new', 'New invoice', 'file-plus'),
+  ('invoices', '/invoices', 'Registry', 'receipt')
+] %}
+{% set nav_dir = [
+  ('customers', '/customers', 'Customers', 'users'),
+  ('products', '/products', 'Products & services', 'package')
+] %}
+{% set nav_sys = [
+  ('logs', '/logs', 'Activity log', 'activity'),
+  ('settings', '/settings', 'Settings', 'settings')
+] %}
+
+<aside class="sidebar" data-sidebar aria-label="Main navigation">
+  <a class="sidebar-brand" href="/">
+    <img src="{{ url_for('static', filename='img/cyrus_logo.png') }}" alt="">
+    <span>
+      <span class="sidebar-brand-name">Cyrus Invoice</span><br>
+      <span class="sidebar-brand-sub">Information Technologies</span>
+    </span>
+  </a>
+
+  <div class="sidebar-nav">
+    <div class="sidebar-section">Workspace</div>
+    {% for key, href, label, ico in nav_main %}
+      <a class="nav-link {{ 'active' if active == key }}" href="{{ href }}">
+        {{ ic.icon(ico) }}<span>{{ label }}</span>
+      </a>
+    {% endfor %}
+
+    <div class="sidebar-section">Directory</div>
+    {% for key, href, label, ico in nav_dir %}
+      <a class="nav-link {{ 'active' if active == key }}" href="{{ href }}">
+        {{ ic.icon(ico) }}<span>{{ label }}</span>
+      </a>
+    {% endfor %}
+
+    <div class="sidebar-section">System</div>
+    {% for key, href, label, ico in nav_sys %}
+      <a class="nav-link {{ 'active' if active == key }}" href="{{ href }}">
+        {{ ic.icon(ico) }}<span>{{ label }}</span>
+      </a>
+    {% endfor %}
+  </div>
+
+  <div class="sidebar-foot">
+    <span class="mono text-xs">{{ config.get('APP_VERSION', 'v1.0') }}</span><br>
+    Cyrus Information Technologies (Pvt) Ltd
+  </div>
+</aside>

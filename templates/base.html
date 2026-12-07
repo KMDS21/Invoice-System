@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-snow="off">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Cyrus Invoice System{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/cyrus_logo.png') }}">
+  <script>
+    /* apply the saved theme before first paint to avoid a flash */
+    (function () {
+      try {
+        var t = localStorage.getItem("cyrus-theme");
+        if (!t) t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        if (t === "dark") document.documentElement.classList.add("dark");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/snow.css') }}">
+</head>
+<body>
+  <canvas id="snow" class="snow" aria-hidden="true"></canvas>
+
+  {% block body %}{% endblock %}
+
+  {% include 'components/_toasts.html' %}
+
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/snow.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

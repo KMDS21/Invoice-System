@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% import 'components/_icons.html' as ic %}
+
+{% block body %}
+<div class="shell">
+  {% include 'components/_sidebar.html' %}
+
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar-title">{% block page_title %}Dashboard{% endblock %}</span>
+
+      <div class="topbar-actions">
+        <button id="snow-toggle" class="snow-toggle" type="button"
+                aria-pressed="false" aria-label="Turn on the snow effect" title="Snow">
+          {{ ic.icon('snowflake') }}
+        </button>
+
+        <button class="btn btn-ghost btn-icon" type="button" data-theme-toggle
+                aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme">
+          <span class="only-light">{{ ic.icon('moon') }}</span>
+          <span class="only-dark">{{ ic.icon('sun') }}</span>
+        </button>
+
+        <div class="divider-y" aria-hidden="true"></div>
+
+        <div class="dropdown" data-dropdown>
+          <button class="btn btn-ghost" type="button" data-dropdown-toggle
+                  aria-haspopup="menu" aria-expanded="false">
+            <span class="avatar">{{ (session.username or 'U')[:2] }}</span>
+            <span class="text-sm font-medium">{{ session.username }}</span>
+            {{ ic.icon('chevron-down') }}
+          </button>
+          <div class="dropdown-menu" role="menu">
+            <div class="dropdown-label">
+              <div class="dropdown-name">{{ session.username }}</div>
+              <div class="dropdown-sub">{{ (session.role or 'user')|title }}</div>
+            </div>
+            <div class="dropdown-sep"></div>
+            <a class="dropdown-item" role="menuitem" href="/settings">{{ ic.icon('settings') }} Settings</a>
+            <a class="dropdown-item danger" role="menuitem" href="/logout">{{ ic.icon('log-out') }} Sign out</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% endblock %}

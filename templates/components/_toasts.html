@@ -1,0 +1,16 @@
+{% import 'components/_icons.html' as ic %}
+{% with messages = get_flashed_messages() %}
+  {% if messages %}
+    <div class="toasts" aria-live="polite">
+      {% for m in messages %}
+        <div class="toast" role="status">
+          <span class="toast-ok">{{ ic.icon('check') }}</span>
+          <p>{{ m }}</p>
+          <button class="btn btn-ghost btn-icon btn-sm" type="button" data-dismiss-toast aria-label="Dismiss">
+            {{ ic.icon('x') }}
+          </button>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
