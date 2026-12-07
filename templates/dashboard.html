@@ -1,0 +1,95 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% from 'components/_badges.html' import status_badge %}
+{% block title %}Dashboard · Cyrus Invoice{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Dashboard</h1>
+    <p class="page-sub">Invoices issued, directory size and recent activity.</p>
+  </div>
+  <a class="btn btn-default" href="/invoice/new">{{ ic.icon('plus') }} New invoice</a>
+</div>
+
+<div class="grid grid-3">
+  <div class="card stat">
+    <div class="between" style="align-items:flex-start">
+      <div>
+        <div class="stat-label">Invoices issued</div>
+        <div class="stat-value">{{ count }}</div>
+        <div class="stat-meta">All time</div>
+      </div>
+      <span class="stat-icon">{{ ic.icon('receipt') }}</span>
+    </div>
+  </div>
+  <div class="card stat">
+    <div class="between" style="align-items:flex-start">
+      <div>
+        <div class="stat-label">Customers</div>
+        <div class="stat-value">{{ cust }}</div>
+        <div class="stat-meta">In the directory</div>
+      </div>
+      <span class="stat-icon">{{ ic.icon('users') }}</span>
+    </div>
+  </div>
+  <div class="card stat">
+    <div class="between" style="align-items:flex-start">
+      <div>
+        <div class="stat-label">Products &amp; services</div>
+        <div class="stat-value">{{ prod }}</div>
+        <div class="stat-meta">Catalogue items</div>
+      </div>
+      <span class="stat-icon">{{ ic.icon('package') }}</span>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-4">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Recent invoices</div>
+      <div class="card-description">The last eight invoices issued.</div>
+    </div>
+    <a class="btn btn-outline btn-sm" href="/invoices">Open registry {{ ic.icon('chevron-right') }}</a>
+  </div>
+  <div class="card-content" style="padding-top:0">
+    {% if recent %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Invoice</th>
+            <th>Date</th>
+            <th class="num">Total (LKR)</th>
+            <th>Status</th>
+            <th class="actions"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for x in recent %}
+          <tr>
+            <td class="mono">{{ x.invoice_no }}</td>
+            <td>{{ x.invoice_date|dmy }}</td>
+            <td class="num">{{ x.total|money }}</td>
+            <td>{{ status_badge(x.status) }}</td>
+            <td class="actions">
+              <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.id }}">Open {{ ic.icon('chevron-right') }}</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty">
+      {{ ic.icon('inbox') }}
+      <div class="font-medium">No invoices yet</div>
+      <p class="muted text-sm">Add a customer and product, then issue your first invoice.</p>
+      <a class="btn btn-default btn-sm mt-2" href="/invoice/new">{{ ic.icon('plus') }} New invoice</a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

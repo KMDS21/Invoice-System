@@ -1,0 +1,60 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% block title %}Activity log · Cyrus Invoice{% endblock %}
+{% block page_title %}Activity log{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Activity log</h1>
+    <p class="page-sub">Audit trail of sign-ins, records and exports (latest 500).</p>
+  </div>
+  <span class="badge badge-secondary">{{ rows|length }} entr{{ 'y' if rows|length == 1 else 'ies' }}</span>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Recent activity</div>
+      <div class="card-description">Newest first.</div>
+    </div>
+    <div class="search" style="max-width:16rem">
+      {{ ic.icon('search') }}
+      <input class="input" type="search" placeholder="Filter actions…" data-filter="#logs-table" aria-label="Filter log entries">
+    </div>
+  </div>
+  <div class="card-content" style="padding-top:0">
+    <div class="table-wrap">
+      <table class="table" id="logs-table">
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>User</th>
+            <th>Action</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for x in rows %}
+          <tr data-search="{{ x.created_at }} {{ x.username }} {{ x.action }} {{ x.detail }}">
+            <td class="mono text-xs nowrap">{{ x.created_at }}</td>
+            <td class="nowrap">{{ x.username }}</td>
+            <td><span class="badge badge-outline">{{ x.action }}</span></td>
+            <td class="muted">{{ x.detail }}</td>
+          </tr>
+          {% endfor %}
+          <tr data-filter-empty style="display:none">
+            <td colspan="4" class="table-empty">No entries match your filter.</td>
+          </tr>
+        </tbody>
+      </table>
+      {% if not rows %}
+      <div class="empty">
+        {{ ic.icon('activity') }}
+        <div class="font-medium">No activity recorded yet</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

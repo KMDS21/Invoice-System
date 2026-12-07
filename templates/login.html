@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}Sign in · Cyrus Invoice System{% endblock %}
+
+{% block body %}
+<div class="auth-controls">
+  <button id="snow-toggle" class="snow-toggle" type="button"
+          aria-pressed="false" aria-label="Turn on the snow effect" title="Snow">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/>
+      <path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/>
+      <path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/>
+    </svg>
+  </button>
+  <button class="btn btn-ghost btn-icon" type="button" data-theme-toggle
+          aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme">
+    <span class="only-light">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+      </svg>
+    </span>
+    <span class="only-dark">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+      </svg>
+    </span>
+  </button>
+</div>
+
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <img src="{{ url_for('static', filename='img/cyrus_logo.png') }}" alt="Cyrus Information Technologies">
+      <h1>Cyrus Invoice System</h1>
+      <p>Cyrus Information Technologies (Pvt) Ltd</p>
+    </div>
+
+    <div class="card">
+      <form method="post" autocomplete="on">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Sign in</div>
+            <div class="card-description">Use your office account to continue.</div>
+          </div>
+        </div>
+        <div class="card-content stack-lg">
+          <div class="field">
+            <label class="label" for="username">Username</label>
+            <input class="input" id="username" name="username" autocomplete="username" required autofocus>
+          </div>
+          <div class="field">
+            <label class="label" for="password">Password</label>
+            <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <button class="btn btn-default btn-lg btn-block" type="submit">Sign in</button>
+        </div>
+      </form>
+    </div>
+
+    <p class="auth-foot">
+      First login: <span class="kbd">admin</span> / <span class="kbd">ChangeMe123!</span><br>
+      Change the default password before allowing office access.
+    </p>
+  </div>
+</div>
+{% endblock %}

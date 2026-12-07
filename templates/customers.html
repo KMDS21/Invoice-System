@@ -1,0 +1,93 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% block title %}Customers · Cyrus Invoice{% endblock %}
+{% block page_title %}Customers{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Customers</h1>
+    <p class="page-sub">Billing details used on invoices.</p>
+  </div>
+  <span class="badge badge-secondary">{{ rows|length }} customer{{ '' if rows|length == 1 else 's' }}</span>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Add a customer</div>
+      <div class="card-description">Only the name is required; TIN and address print on the invoice.</div>
+    </div>
+  </div>
+  <div class="card-content">
+    <form method="post" class="form-grid">
+      <div class="field">
+        <label class="label" for="c-tin">Customer TIN</label>
+        <input class="input" id="c-tin" name="tin" placeholder="e.g. 102436385">
+      </div>
+      <div class="field">
+        <label class="label" for="c-name">Customer name <span class="req">*</span></label>
+        <input class="input" id="c-name" name="name" required>
+      </div>
+      <div class="field">
+        <label class="label" for="c-phone">Telephone</label>
+        <input class="input" id="c-phone" name="phone">
+      </div>
+      <div class="field">
+        <label class="label" for="c-address">Address</label>
+        <textarea class="textarea" id="c-address" name="address" rows="2"></textarea>
+      </div>
+      <div class="field" style="align-self:end">
+        <button class="btn btn-default" type="submit">{{ ic.icon('plus') }} Add customer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card mt-4">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Directory</div>
+      <div class="card-description">Search by name, TIN or telephone.</div>
+    </div>
+    <div class="search" style="max-width:16rem">
+      {{ ic.icon('search') }}
+      <input class="input" type="search" placeholder="Search customers…" data-filter="#customers-table" aria-label="Search customers">
+    </div>
+  </div>
+  <div class="card-content" style="padding-top:0">
+    <div class="table-wrap">
+      <table class="table" id="customers-table">
+        <thead>
+          <tr>
+            <th>TIN</th>
+            <th>Name</th>
+            <th>Address</th>
+            <th>Telephone</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for x in rows %}
+          <tr data-search="{{ (x.tin or '') ~ ' ' ~ x.name ~ ' ' ~ (x.address or '') ~ ' ' ~ (x.phone or '') }}">
+            <td class="mono text-xs">{{ x.tin or '—' }}</td>
+            <td class="font-medium">{{ x.name }}</td>
+            <td class="muted">{{ x.address or '—' }}</td>
+            <td class="nowrap">{{ x.phone or '—' }}</td>
+          </tr>
+          {% endfor %}
+          <tr data-filter-empty style="display:none">
+            <td colspan="4" class="table-empty">No customers match your search.</td>
+          </tr>
+        </tbody>
+      </table>
+      {% if not rows %}
+      <div class="empty">
+        {{ ic.icon('users') }}
+        <div class="font-medium">No customers yet</div>
+        <p class="muted text-sm">Add your first customer above.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

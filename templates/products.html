@@ -1,0 +1,87 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% block title %}Products &amp; services · Cyrus Invoice{% endblock %}
+{% block page_title %}Products &amp; services{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Products &amp; services</h1>
+    <p class="page-sub">Catalogue used to prefill invoice lines.</p>
+  </div>
+  <span class="badge badge-secondary">{{ rows|length }} item{{ '' if rows|length == 1 else 's' }}</span>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Add an item</div>
+      <div class="card-description">The standard price prefills a new invoice line.</div>
+    </div>
+  </div>
+  <div class="card-content">
+    <form method="post" class="form-grid">
+      <div class="field">
+        <label class="label" for="p-code">Item code</label>
+        <input class="input" id="p-code" name="code" placeholder="e.g. SRV-001">
+      </div>
+      <div class="field">
+        <label class="label" for="p-desc">Description <span class="req">*</span></label>
+        <input class="input" id="p-desc" name="description" required>
+      </div>
+      <div class="field">
+        <label class="label" for="p-price">Standard unit price (LKR) <span class="req">*</span></label>
+        <input class="input" id="p-price" name="price" type="number" step="0.01" min="0" required>
+      </div>
+      <div class="field" style="align-self:end">
+        <button class="btn btn-default" type="submit">{{ ic.icon('plus') }} Add product</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card mt-4">
+  <div class="card-header">
+    <div>
+      <div class="card-title">Catalogue</div>
+      <div class="card-description">Search by code or description.</div>
+    </div>
+    <div class="search" style="max-width:16rem">
+      {{ ic.icon('search') }}
+      <input class="input" type="search" placeholder="Search products…" data-filter="#products-table" aria-label="Search products">
+    </div>
+  </div>
+  <div class="card-content" style="padding-top:0">
+    <div class="table-wrap">
+      <table class="table" id="products-table">
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Description</th>
+            <th class="num">Price (LKR)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for x in rows %}
+          <tr data-search="{{ (x.code or '') ~ ' ' ~ x.description }}">
+            <td class="mono text-xs">{{ x.code or '—' }}</td>
+            <td class="font-medium">{{ x.description }}</td>
+            <td class="num">{{ x.price|money }}</td>
+          </tr>
+          {% endfor %}
+          <tr data-filter-empty style="display:none">
+            <td colspan="3" class="table-empty">No products match your search.</td>
+          </tr>
+        </tbody>
+      </table>
+      {% if not rows %}
+      <div class="empty">
+        {{ ic.icon('package') }}
+        <div class="font-medium">No products yet</div>
+        <p class="muted text-sm">Add your first catalogue item above.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
