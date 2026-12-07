@@ -1,0 +1,118 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% from 'components/_badges.html' import status_badge %}
+{% block title %}Registry · Cyrus Invoice{% endblock %}
+{% block page_title %}Registry{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Registry</h1>
+    <p class="page-sub">Every invoice issued, newest first. Expand a row to see its products.</p>
+  </div>
+  <a class="btn btn-default" href="/invoice/new">{{ ic.icon('plus') }} New invoice</a>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">All invoices</div>
+      <div class="card-description">{{ rows|length }} record{{ '' if rows|length == 1 else 's' }}</div>
+    </div>
+    <div class="search" style="max-width:18rem">
+      {{ ic.icon('search') }}
+      <input class="input" type="search" placeholder="Search invoice or product…" data-filter="#invoices-table" aria-label="Search invoices and products">
+    </div>
+  </div>
+  <div class="card-content" style="padding-top:0">
+    <div class="table-wrap">
+      <table class="table" id="invoices-table">
+        <thead>
+          <tr>
+            <th class="col-expand" aria-label="Expand"></th>
+            <th>Invoice number</th>
+            <th>Date</th>
+            <th>Products</th>
+            <th class="num">Total (LKR)</th>
+            <th>Status</th>
+            <th class="actions"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for x in rows %}
+          {% set its = items_by_invoice.get(x.id, []) %}
+          <tr data-search="{{ x.invoice_no }} {{ x.invoice_date }} {% for it in its %}{{ it.item_code or '' }} {{ it.description or '' }} {% endfor %}">
+            <td class="col-expand">
+              {% if its %}
+              <button class="btn btn-ghost btn-icon btn-sm expand-btn" type="button"
+                      data-expand="#items-{{ x.id }}" aria-expanded="false"
+                      aria-controls="items-{{ x.id }}" aria-label="Show products for {{ x.invoice_no }}">
+                {{ ic.icon('chevron-right') }}
+              </button>
+              {% endif %}
+            </td>
+            <td class="mono">{{ x.invoice_no }}</td>
+            <td class="nowrap">{{ x.invoice_date|dmy }}</td>
+            <td>
+              {% if its %}
+                <span class="badge badge-secondary">{{ its|length }} item{{ '' if its|length == 1 else 's' }}</span>
+                <div class="text-xs muted mt-1">{{ its[0].description }}{% if its|length > 1 %} +{{ its|length - 1 }} more{% endif %}</div>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td class="num">{{ x.total|money }}</td>
+            <td>{{ status_badge(x.status) }}</td>
+            <td class="actions">
+              <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.id }}">Open</a>
+              <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.id }}/edit">{{ ic.icon('pencil') }} Edit</a>
+            </td>
+          </tr>
+          {% if its %}
+          <tr class="detail-row" id="items-{{ x.id }}" data-detail hidden>
+            <td colspan="7">
+              <div class="detail-panel">
+                <table class="table mini">
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Description</th>
+                      <th class="num">Unit price</th>
+                      <th class="num">Qty</th>
+                      <th class="num">Extended</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for it in its %}
+                    <tr>
+                      <td class="mono text-xs">{{ it.item_code or '—' }}</td>
+                      <td>{{ it.description }}</td>
+                      <td class="num">{{ it.unit_price|money }}</td>
+                      <td class="num">{{ '%g'|format(it.qty or 0) }}</td>
+                      <td class="num">{{ it.extended|money }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+          <tr data-filter-empty style="display:none">
+            <td colspan="7" class="table-empty">No invoices match your search.</td>
+          </tr>
+        </tbody>
+      </table>
+      {% if not rows %}
+      <div class="empty">
+        {{ ic.icon('inbox') }}
+        <div class="font-medium">No invoices yet</div>
+        <p class="muted text-sm">Set the next sequence in Settings, then issue your first invoice.</p>
+        <a class="btn btn-default btn-sm mt-2" href="/invoice/new">{{ ic.icon('plus') }} New invoice</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
