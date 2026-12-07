@@ -1,0 +1,11 @@
+# Normalise line endings so Windows and Linux checkouts agree
+* text=auto
+
+# Assets that must never be altered
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.xlsx binary
+*.docx binary
+*.pdf binary
+*.db binary

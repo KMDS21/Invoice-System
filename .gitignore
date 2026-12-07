@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+ENV/
+.mypy_cache/
+.pytest_cache/
+
+# Local database and secrets
+cyrus_invoice.db
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+.env
+
+# Backups and scratch files
+app.py.backup-*
+*.bak
+*.orig
+*.rej
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
