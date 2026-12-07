@@ -1,0 +1,85 @@
+/* ==========================================================================
+   December snow layer
+   One fixed, full-viewport canvas rendered *in front of* the page (the app is
+   built from opaque cards, so a behind-content layer would be invisible), but
+   it never takes pointer events. Hidden in print and for reduced motion.
+   ========================================================================== */
+
+.snow {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  z-index: 40;              /* above cards/table content, below topbar(45)/menus(70) */
+  pointer-events: none;     /* clicks always reach the page */
+  --snow-ink: #9aa4ef;      /* cool ink that reads on the light card ground */
+}
+
+/* dark theme ink (the app uses a `.dark` class on <html>) */
+.dark .snow,
+html[data-theme="dark"] .snow {
+  --snow-ink: #eef3ff;
+}
+
+/* preference off, explicit motion off, or reduced motion: cut the layer */
+html[data-snow="off"] .snow,
+html[data-motion="off"] .snow {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .snow { display: none; }
+}
+
+/* --------------------------------------------------------------------------
+   Topbar toggle button
+   -------------------------------------------------------------------------- */
+.snow-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.15s;
+}
+.snow-toggle .icon { width: 1.05rem; height: 1.05rem; }
+.snow-toggle:hover { background: hsl(var(--accent)); color: hsl(var(--accent-foreground)); }
+.snow-toggle:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+
+/* on: brand-tinted and softly lit */
+.snow-toggle[aria-pressed="true"] {
+  color: hsl(var(--primary));
+  background: hsl(var(--accent));
+  border-color: hsl(var(--primary) / 0.18);
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.06);
+}
+.dark .snow-toggle[aria-pressed="true"] {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.12);
+  border-color: hsl(var(--primary) / 0.28);
+}
+
+/* off: quieter, so the pair reads as a state, not a decoration */
+.snow-toggle[aria-pressed="false"] { opacity: 0.62; }
+.snow-toggle[aria-pressed="false"]:hover { opacity: 1; }
+
+/* a tiny settle on click */
+.snow-toggle:active { transform: scale(0.94); }
+
+@keyframes snow-spin { to { transform: rotate(360deg); } }
+.snow-toggle.turning .icon { animation: snow-spin 0.5s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .snow-toggle.turning .icon { animation: none; }
+}
+
+/* never print the snow or its control */
+@media print {
+  #snow, .snow, .snow-toggle, #snow-toggle { display: none !important; }
+}
