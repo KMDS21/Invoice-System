@@ -1,0 +1,280 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% from 'components/_badges.html' import status_badge %}
+{% block title %}{{ inv.invoice_no }} · Cyrus Invoice{% endblock %}
+{% block page_title %}Invoice {{ inv.invoice_no }}{% endblock %}
+
+{% block content %}
+{# ============================ SCREEN VIEW ============================ #}
+<div class="screen-only">
+  <div class="page-header no-print">
+    <div>
+      <div class="row wrap">
+        <h1 class="page-title">{{ inv.invoice_no }}</h1>
+        {{ status_badge(inv.status) }}
+      </div>
+      <p class="page-sub">{{ inv.name or 'Walk-in / not specified' }} · {{ inv.invoice_date|dmy }}</p>
+    </div>
+    <div class="row wrap">
+      <a class="btn btn-outline" href="/invoice/{{ inv.id }}/edit">{{ ic.icon('pencil') }} Edit</a>
+      <a class="btn btn-outline" href="/invoice/{{ inv.id }}/pdf">{{ ic.icon('download') }} PDF</a>
+      <a class="btn btn-outline" href="/invoice/{{ inv.id }}/docx">{{ ic.icon('download') }} Word</a>
+      <a class="btn btn-outline" href="/invoice/{{ inv.id }}/xlsx">{{ ic.icon('download') }} Excel</a>
+      <button class="btn btn-default" type="button" onclick="window.print()">{{ ic.icon('printer') }} Print</button>
+    </div>
+  </div>
+
+  <div class="grid grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Invoice</div>
+          <div class="card-description">Document reference and dates</div>
+        </div>
+      </div>
+      <div class="card-content">
+        <div class="meta-grid">
+          <div class="meta-item">
+            <div class="meta-key">Invoice number</div>
+            <div class="meta-val mono">{{ inv.invoice_no }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Date of invoice</div>
+            <div class="meta-val">{{ inv.invoice_date|dmy }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Date of supply</div>
+            <div class="meta-val">{{ inv.supply_date|dmy }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Sales person</div>
+            <div class="meta-val">{{ inv.salesperson or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Quote reference</div>
+            <div class="meta-val">{{ inv.quote_ref or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Customer PO</div>
+            <div class="meta-val">{{ inv.customer_po or '—' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Buyer &amp; payment</div>
+          <div class="card-description">Where it goes and how it is paid</div>
+        </div>
+      </div>
+      <div class="card-content">
+        <div class="meta-grid">
+          <div class="meta-item">
+            <div class="meta-key">Customer</div>
+            <div class="meta-val font-medium">{{ inv.name or 'Walk-in / not specified' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Purchaser's TIN</div>
+            <div class="meta-val mono">{{ inv.tin or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Delivery address</div>
+            <div class="meta-val">{{ inv.delivery_address or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Mode of payment</div>
+            <div class="meta-val">{{ inv.payment_mode or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Payment terms</div>
+            <div class="meta-val">{{ inv.terms or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Created by</div>
+            <div class="meta-val">{{ inv.created_by or '—' }} · {{ inv.created_at or '—' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card mt-4">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Line items</div>
+        <div class="card-description">{{ items|length }} line{{ '' if items|length == 1 else 's' }}</div>
+      </div>
+    </div>
+    <div class="card-content" style="padding-top:0">
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th class="col-num">#</th>
+              <th>Item code</th>
+              <th>Description</th>
+              <th class="num">Unit price</th>
+              <th class="num">Qty</th>
+              <th class="num">Extended</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for x in items %}
+            <tr>
+              <td class="col-num muted">{{ loop.index }}</td>
+              <td class="mono text-xs">{{ x.item_code or '—' }}</td>
+              <td>{{ x.description }}</td>
+              <td class="num">{{ x.unit_price|money }}</td>
+              <td class="num">{{ '%g'|format(x.qty or 0) }}</td>
+              <td class="num">{{ x.extended|money }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="5" class="num">Total value of supply</td>
+              <td class="num">{{ inv.subtotal|money }}</td>
+            </tr>
+            <tr>
+              <td colspan="5" class="num">VAT</td>
+              <td class="num">{{ inv.vat|money }}</td>
+            </tr>
+            <tr>
+              <td colspan="5" class="num">Total including VAT (LKR)</td>
+              <td class="num">{{ inv.total|money }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div class="alert alert-info mt-4">
+        {{ ic.icon('check') }}
+        <div>
+          <div class="alert-title">Amount in words</div>
+          <div>{{ inv.amount_words or '—' }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ============================ PRINT VIEW ============================= #}
+{# Mirrors export_pdf(): header, meta, parties, items, totals, words,
+   payment, bank text, signatures and footer, on A4.                     #}
+<div class="print-only print-doc" aria-hidden="true">
+  <table class="doc-head">
+    <tr>
+      <td class="doc-logo">
+        <img src="{{ url_for('static', filename='img/cyrus_logo.png') }}" alt="">
+      </td>
+      <td class="doc-company">
+        <div class="doc-company-name">{{ doc.company_name }}</div>
+        <div class="doc-br">{{ doc.br_text }}</div>
+        <div class="doc-tax">TAX INVOICE</div>
+      </td>
+    </tr>
+  </table>
+
+  <table class="doc-meta">
+    <colgroup>
+      <col style="width:23%"><col style="width:28%"><col style="width:22%"><col style="width:27%">
+    </colgroup>
+    <tr>
+      <th>Date of Invoice:</th><td>{{ doc.inv_date }}</td>
+      <th>Tax Invoice No.:</th><td class="strong">{{ inv.invoice_no }}</td>
+    </tr>
+    <tr>
+      <th>Date of Supply:</th><td>{{ doc.supply_date }}</td>
+      <th>Sales Person:</th><td>{{ inv.salesperson or '-' }}</td>
+    </tr>
+  </table>
+
+  <table class="doc-party">
+    <tr><th>From</th><th>Bill To</th></tr>
+    <tr>
+      <td>
+        {% if doc.company_tin %}<div><b>TIN#:</b> {{ doc.company_tin }}</div>{% endif %}
+        <div><b>{{ doc.company_name }}</b></div>
+        <div class="pre">{{ doc.company_address }}</div>
+        <div>{{ doc.company_phone }}</div>
+      </td>
+      <td>
+        <div><b>Purchaser's TIN:</b> {{ inv.tin or '-' }}</div>
+        <div><b>{{ inv.name or 'Walk-in / Not specified' }}</b></div>
+        <div class="pre">{{ inv.address or '' }}</div>
+        {% if inv.phone %}<div>Tel: {{ inv.phone }}</div>{% endif %}
+        {% if inv.delivery_address %}<div><b>Delivery Address:</b> {{ inv.delivery_address }}</div>{% endif %}
+      </td>
+    </tr>
+    <tr>
+      <td class="small"><b>Quote Ref:</b> {{ inv.quote_ref or '-' }}</td>
+      <td class="small"><b>Customer PO:</b> {{ inv.customer_po or '-' }}</td>
+    </tr>
+  </table>
+
+  <table class="doc-items">
+    <colgroup>
+      <col style="width:6%"><col style="width:14%"><col style="width:41%">
+      <col style="width:15%"><col style="width:9%"><col style="width:15%">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Item Code</th>
+        <th>Description</th>
+        <th class="r">Unit Price</th>
+        <th class="r">Qty</th>
+        <th class="r">Extended Price</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td>{{ it.item_code or '-' }}</td>
+        <td>{{ it.description or '' }}</td>
+        <td class="r">{{ it.unit_price|money }}</td>
+        <td class="r">{{ '%g'|format(it.qty or 0) }}</td>
+        <td class="r">{{ it.extended|money }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4" class="r strong">Total Value of Supply</td>
+        <td colspan="2" class="r strong">{{ inv.subtotal|money }}</td>
+      </tr>
+      <tr>
+        <td colspan="4" class="r strong">VAT ({{ doc.vat_rate }}%)</td>
+        <td colspan="2" class="r strong">{{ inv.vat|money }}</td>
+      </tr>
+      <tr class="doc-grand">
+        <td colspan="4" class="r strong">Total Amount Including VAT (LKR)</td>
+        <td colspan="2" class="r strong">{{ inv.total|money }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="doc-notes">
+    <p><b>Total Amount in words:</b> {{ inv.amount_words or '' }}</p>
+    <p><b>Mode of Payment:</b> {{ inv.payment_mode or '-' }}</p>
+    {% if inv.terms %}<p><b>Terms and Conditions:</b> Payment – {{ inv.terms }}</p>{% endif %}
+    {% if doc.bank_text %}<p class="small pre">{{ doc.bank_text }}</p>{% endif %}
+  </div>
+
+  <table class="doc-sign">
+    <tr>
+      <td><span class="sig-line"></span>Prepared By</td>
+      <td><span class="sig-line"></span>Authorized Signature</td>
+      <td><span class="sig-line"></span>Customer Signature</td>
+      <td><span class="sig-line"></span>Date</td>
+    </tr>
+  </table>
+
+  {% if doc.footer %}
+  <div class="doc-footer">{{ doc.footer }}</div>
+  {% endif %}
+</div>
+{% endblock %}
