@@ -99,7 +99,13 @@ def main():
                 continue
             placeholders = ", ".join(["%s"] * len(dst_cols))
             columns = ", ".join("`%s`" % c for c in dst_cols)
-            sql = "INSERT IGNORE INTO `%s` (%s) VALUES (%s)" % (table, columns, placeholders)
+            if table == "settings":
+                # existing default rows must be replaced by the SQLite values
+                sql = ("INSERT INTO `settings` (%s) VALUES (%s) "
+                       "ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)"
+                       % (columns, placeholders))
+            else:
+                sql = "INSERT IGNORE INTO `%s` (%s) VALUES (%s)" % (table, columns, placeholders)
             data = [tuple(clean(row[c]) for c in src_cols) for row in rows]
             cur.executemany(sql, data)
             print("%-4d rows  %s" % (len(rows), table))
