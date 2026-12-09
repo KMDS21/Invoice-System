@@ -107,6 +107,9 @@ USER INTERFACE
   PDF, print view, a Delete action and a "Convert to invoice" action that copies
   its customer, lines, terms and totals into a new invoice using the next invoice
   number.
+- The Customers page lets you delete an unused customer. Customers that are
+  already referenced by an invoice or quotation are marked "In use" and cannot
+  be deleted, so historical documents keep their buyer details.
 - Light and dark themes: the moon/sun button in the top bar remembers the
   choice in the browser. On a first visit the theme follows the operating
   system setting.

@@ -64,6 +64,7 @@
             <th>Name</th>
             <th>Address</th>
             <th>Telephone</th>
+            <th class="actions"></th>
           </tr>
         </thead>
         <tbody>
@@ -73,10 +74,23 @@
             <td class="font-medium">{{ x.name }}</td>
             <td class="muted">{{ x.address or '—' }}</td>
             <td class="nowrap">{{ x.phone or '—' }}</td>
+            <td class="actions">
+              {% if x.invoice_count or x.quotation_count %}
+              <span class="badge badge-secondary"
+                    title="Cannot delete: used by {{ x.invoice_count }} invoice{% if x.invoice_count != 1 %}s{% endif %} and {{ x.quotation_count }} quotation{% if x.quotation_count != 1 %}s{% endif %}">In use</span>
+              {% else %}
+              <form method="post" action="/customer/{{ x.id }}/delete" class="inline">
+                <button class="btn btn-ghost btn-sm btn-danger-ghost" type="submit"
+                        data-confirm="Delete customer {{ x.name }}? This cannot be undone.">
+                  {{ ic.icon('trash') }} Delete
+                </button>
+              </form>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
           <tr data-filter-empty style="display:none">
-            <td colspan="4" class="table-empty">No customers match your search.</td>
+            <td colspan="5" class="table-empty">No customers match your search.</td>
           </tr>
         </tbody>
       </table>

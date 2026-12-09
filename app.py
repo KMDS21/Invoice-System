@@ -598,8 +598,37 @@ def customers():
     c=db()
     if request.method=="POST":
         c.execute("INSERT INTO customers(tin,name,address,phone) VALUES(%s,%s,%s,%s)",(request.form.get("tin"),request.form["name"],request.form.get("address"),request.form.get("phone"))); c.commit(); log("CUSTOMER_CREATE",request.form["name"])
-    rows=c.execute("SELECT * FROM customers ORDER BY name").fetchall(); c.close()
+    rows=c.execute("""SELECT cu.*,
+        (SELECT COUNT(*) FROM invoices i WHERE i.customer_id=cu.id) AS invoice_count,
+        (SELECT COUNT(*) FROM quotations q WHERE q.customer_id=cu.id) AS quotation_count
+        FROM customers cu ORDER BY cu.name""").fetchall()
+    c.close()
     return render_template("customers.html", active="customers", rows=rows)
+
+@app.route("/customer/<int:cid>/delete",methods=["POST"])
+@login_required
+def delete_customer(cid):
+    c=db()
+    cust=c.execute("SELECT name FROM customers WHERE id=%s",(cid,)).fetchone()
+    if not cust:
+        c.close(); flash("Customer not found."); return redirect("/customers")
+    inv_count=c.execute("SELECT COUNT(*) AS n FROM invoices WHERE customer_id=%s",(cid,)).fetchone()["n"]
+    quote_count=c.execute("SELECT COUNT(*) AS n FROM quotations WHERE customer_id=%s",(cid,)).fetchone()["n"]
+    if inv_count or quote_count:
+        c.close()
+        flash("Cannot delete %s: it is used by %d invoice%s and %d quotation%s." % (
+            cust["name"], inv_count, "" if inv_count==1 else "s", quote_count, "" if quote_count==1 else "s"))
+        return redirect("/customers")
+    try:
+        c.execute("DELETE FROM customers WHERE id=%s",(cid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete customer: "+str(e)); return redirect("/customers")
+    c.close()
+    log("CUSTOMER_DELETE",cust["name"])
+    flash("Customer %s deleted." % cust["name"])
+    return redirect("/customers")
 
 @app.route("/products",methods=["GET","POST"])
 @login_required
