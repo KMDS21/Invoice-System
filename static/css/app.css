@@ -380,6 +380,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .btn-destructive { background: hsl(var(--destructive)); color: hsl(var(--destructive-foreground)); }
 .btn-destructive:hover { background: hsl(var(--destructive) / 0.88); }
+.btn-danger-ghost { color: hsl(var(--destructive)); }
+.btn-danger-ghost:hover { background: hsl(var(--destructive) / 0.1); color: hsl(var(--destructive)); }
 
 .btn-link { height: auto; padding: 0; color: hsl(var(--primary)); text-decoration: underline; text-underline-offset: 4px; }
 .btn-link:hover { color: hsl(var(--primary) / 0.8); }

@@ -66,6 +66,12 @@
             <td class="actions">
               <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.id }}">Open</a>
               <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.id }}/edit">{{ ic.icon('pencil') }} Edit</a>
+              <form method="post" action="/invoice/{{ x.id }}/delete" class="inline">
+                <button class="btn btn-ghost btn-sm btn-danger-ghost" type="submit"
+                        data-confirm="Delete invoice {{ x.invoice_no }} (LKR {{ x.total|money }})? This permanently removes the invoice and its line items. The invoice number will not be reused.">
+                  {{ ic.icon('trash') }} Delete
+                </button>
+              </form>
             </td>
           </tr>
           {% if its %}

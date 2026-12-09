@@ -99,11 +99,14 @@ USER INTERFACE
 - Registry lists every invoice newest first. Expand a row (chevron) to see the
   products sold on it, and the search box matches both invoice numbers and
   product descriptions. Products themselves are managed on the separate
-  Products & services page.
+  Products & services page. Each row also has a Delete action with a
+  confirmation prompt; deleting an invoice does not rewind the number sequence,
+  so a deleted invoice number is not reused.
 - Quotations lists every quotation newest first, with search, expandable product
   rows, a status badge and an inline status selector. Each quotation has its own
-  PDF, print view and a "Convert to invoice" action that copies its customer,
-  lines, terms and totals into a new invoice using the next invoice number.
+  PDF, print view, a Delete action and a "Convert to invoice" action that copies
+  its customer, lines, terms and totals into a new invoice using the next invoice
+  number.
 - Light and dark themes: the moon/sun button in the top bar remembers the
   choice in the browser. On a first visit the theme follows the operating
   system setting.

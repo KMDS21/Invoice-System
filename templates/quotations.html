@@ -87,6 +87,12 @@
               {% if x.converted_invoice_id %}
               <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.converted_invoice_id }}">{{ ic.icon('receipt') }} Invoice</a>
               {% endif %}
+              <form method="post" action="/quotation/{{ x.id }}/delete" class="inline">
+                <button class="btn btn-ghost btn-sm btn-danger-ghost" type="submit"
+                        data-confirm="Delete quotation {{ x.quotation_no }}?{% if x.converted_invoice_id %} The invoice it was converted to will not be deleted.{% else %} This cannot be undone.{% endif %}">
+                  {{ ic.icon('trash') }} Delete
+                </button>
+              </form>
             </td>
           </tr>
           {% if its %}

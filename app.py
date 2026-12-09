@@ -685,6 +685,27 @@ def invoices():
     for it in items: items_by_invoice.setdefault(it["invoice_id"],[]).append(it)
     return render_template("invoices.html", active="invoices", rows=rows, items_by_invoice=items_by_invoice)
 
+@app.route("/invoice/<int:iid>/delete",methods=["POST"])
+@login_required
+def delete_invoice(iid):
+    c=db()
+    inv=c.execute("SELECT invoice_no,total FROM invoices WHERE id=%s",(iid,)).fetchone()
+    if not inv:
+        c.close(); flash("Invoice not found."); return redirect("/invoices")
+    try:
+        # Release any quotation that was converted to this invoice so it can be converted again.
+        c.execute("UPDATE quotations SET status='Accepted',converted_invoice_id=NULL WHERE converted_invoice_id=%s",(iid,))
+        c.execute("DELETE FROM invoice_items WHERE invoice_id=%s",(iid,))
+        c.execute("DELETE FROM invoices WHERE id=%s",(iid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete invoice: "+str(e)); return redirect("/invoices")
+    c.close()
+    log("INVOICE_DELETED","%s (LKR %s)" % (inv["invoice_no"],_fmt_num(inv["total"])))
+    flash("Invoice %s deleted." % inv["invoice_no"])
+    return redirect("/invoices")
+
 @app.route("/invoice/<int:iid>")
 @login_required
 def invoice_detail(iid):
@@ -868,6 +889,25 @@ def quotation_convert(qid):
     except Exception as e:
         c.rollback(); c.close()
         flash("Could not convert quotation: "+str(e)); return redirect(url_for("quotation_detail",qid=qid))
+
+@app.route("/quotation/<int:qid>/delete",methods=["POST"])
+@login_required
+def delete_quotation(qid):
+    c=db()
+    q=c.execute("SELECT quotation_no,converted_invoice_id FROM quotations WHERE id=%s",(qid,)).fetchone()
+    if not q:
+        c.close(); flash("Quotation not found."); return redirect("/quotations")
+    try:
+        c.execute("DELETE FROM quotation_items WHERE quotation_id=%s",(qid,))
+        c.execute("DELETE FROM quotations WHERE id=%s",(qid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete quotation: "+str(e)); return redirect("/quotations")
+    c.close()
+    log("QUOTATION_DELETED",q["quotation_no"])
+    flash("Quotation %s deleted." % q["quotation_no"])
+    return redirect("/quotations")
 
 SETTING_KEYS=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text"]
 
