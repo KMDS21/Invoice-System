@@ -4,7 +4,8 @@ CYRUS INVOICE MANAGEMENT SYSTEM — INITIAL WINDOWS BUILD
 
 WHAT THIS BUILD DOES
 - Runs on a designated Windows computer and is accessed by other office computers through a browser.
-- Stores customers, products/services, issued invoices and audit logs in one central SQLite database.
+- Stores customers, products/services, issued invoices and audit logs in a central MySQL 8.0+ database.
+- Creates the database and tables from cyrus_invoice_mysql.sql on first start.
 - Generates invoice numbers in YYMMM_CITL_##### format.
 - Calculates line extensions, supply total, VAT (default 18%), total and amount in words.
 - Exports the invoice using the supplied Excel workbook as the formatting template.
@@ -21,20 +22,49 @@ Please visually review and approve logo placement before production use.
 INSTALLATION (WINDOWS HOST)
 1. Install Python 3.11 or newer from https://www.python.org/downloads/windows/
    During setup, tick "Add Python to PATH".
-2. Extract this ZIP to a folder such as C:\CyrusInvoice.
-3. Open Command Prompt in that folder.
-4. Run:
+2. Install MySQL 8.0 or newer (or MariaDB 10.6+). Keep the MySQL service running.
+   Create the database once, either by importing the schema:
+       mysql -u root -p < cyrus_invoice_mysql.sql
+   or simply start the app — it creates the database, tables and default
+   settings automatically from cyrus_invoice_mysql.sql.
+3. Extract this ZIP to a folder such as C:\CyrusInvoice.
+4. Open Command Prompt in that folder.
+5. Run:
       py -m venv .venv
       .venv\Scripts\activate
       pip install -r requirements.txt
-5. Set an admin password before first start:
+6. Set the admin password and database connection before first start:
       set CITL_ADMIN_PASSWORD=Use-A-Strong-Unique-Password
       set CITL_SECRET_KEY=Use-A-Long-Random-Secret
-6. Run:
+      set CITL_DB_HOST=127.0.0.1
+      set CITL_DB_PORT=3306
+      set CITL_DB_USER=root
+      set CITL_DB_PASSWORD=your-mysql-password
+      set CITL_DB_NAME=cyrus_invoice
+7. Run:
       py app.py
-7. On the host computer open http://127.0.0.1:5000
+8. On the host computer open http://127.0.0.1:5000
    Other computers on the same office LAN use http://HOST-COMPUTER-IP:5000
-8. Allow Python through Windows Defender Firewall on the private network only.
+9. Allow Python through Windows Defender Firewall on the private network only.
+
+DATABASE SETTINGS
+The app reads these environment variables (defaults shown):
+  CITL_DB_HOST      127.0.0.1
+  CITL_DB_PORT      3306
+  CITL_DB_USER      root
+  CITL_DB_PASSWORD  (empty)
+  CITL_DB_NAME      cyrus_invoice
+If the database does not exist, it is created with utf8mb4. The schema in
+cyrus_invoice_mysql.sql is the single source of truth for tables and defaults.
+
+MIGRATING EXISTING SQLITE DATA
+The previous build stored data in cyrus_invoice.db. After MySQL is running and
+the schema exists, copy that data once:
+    py migrate_sqlite_to_mysql.py
+Add --replace to empty the MySQL tables first (use this on a fresh database):
+    py migrate_sqlite_to_mysql.py --replace
+The script copies users, customers, products, settings, invoices, invoice items
+and logs, keeping their IDs and the next invoice sequence.
 
 FIRST LOGIN
 Username: admin
@@ -56,7 +86,7 @@ USER INTERFACE
 - Registry lists every invoice newest first. Expand a row (chevron) to see the
   products sold on it, and the search box matches both invoice numbers and
   product descriptions. Products themselves are managed on the separate
-  Products &amp; services page.
+  Products & services page.
 - Light and dark themes: the moon/sun button in the top bar remembers the
   choice in the browser. On a first visit the theme follows the operating
   system setting.
@@ -71,15 +101,17 @@ USER INTERFACE
   screen-only actions are removed when printing.
 
 BACKUP
-Stop the app and copy cyrus_invoice.db plus this entire application folder to a secure backup location.
-For production, schedule daily backups and keep at least one off-computer copy.
+Use mysqldump to back up the database, then copy this entire application folder to a secure location:
+    mysqldump -u root -p cyrus_invoice > cyrus_invoice_backup.sql
+For production, schedule daily dumps and keep at least one off-computer copy.
 Do not edit the database manually while the app is running.
 
 MULTI-USER / PRODUCTION
 This is an initial working build for a trusted office LAN. It currently has a shared admin login
 and no per-employee account management screen. Before production rollout, add named employee
 accounts/roles, password reset, invoice cancellation/credit-note workflow, stronger audit controls,
-and a managed database/backup strategy. For higher concurrent usage, migrate SQLite to PostgreSQL.
+and a managed database/backup strategy. The database is MySQL 8.0+; grant the app its own user
+rather than running as root, and restrict network access to the office LAN.
 Do not use this initial build as a substitute for review of Sri Lankan IRD tax invoice compliance.
 Have your accountant/tax adviser verify mandatory invoice fields and current VAT treatment.
 

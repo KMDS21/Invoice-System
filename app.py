@@ -1,7 +1,9 @@
 
-import os, sqlite3, io
+import os, io
 from datetime import date, datetime
 from functools import wraps
+import pymysql
+from pymysql.cursors import DictCursor
 from flask import Flask, request, redirect, url_for, session, flash, send_file, render_template
 from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import load_workbook
@@ -19,46 +21,83 @@ from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
 
 APP_DIR=os.path.dirname(os.path.abspath(__file__))
-DB=os.path.join(APP_DIR,"cyrus_invoice.db")
+DB_HOST=os.environ.get("CITL_DB_HOST","127.0.0.1")
+DB_PORT=int(os.environ.get("CITL_DB_PORT","3306"))
+DB_USER=os.environ.get("CITL_DB_USER","root")
+DB_PASSWORD=os.environ.get("CITL_DB_PASSWORD","")
+DB_NAME=os.environ.get("CITL_DB_NAME","cyrus_invoice")
+SQL_FILE=os.path.join(APP_DIR,"cyrus_invoice_mysql.sql")
 TEMPLATE=os.path.join(APP_DIR,"invoice_template.xlsx")
 LOGO=os.path.join(APP_DIR,"cyrus_logo.png")
 app=Flask(__name__)
 app.secret_key=os.environ.get("CITL_SECRET_KEY","CHANGE-THIS-SECRET-KEY-BEFORE-USE")
 
+class DBConnection:
+    """Small adapter so routes can keep using conn.execute(...).fetchone()."""
+    def __init__(self):
+        self.conn=pymysql.connect(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,
+                                  database=DB_NAME,charset="utf8mb4",cursorclass=DictCursor)
+        self.cur=self.conn.cursor()
+    def execute(self,sql,params=None):
+        self.cur.execute(sql,params)
+        return self.cur
+    def commit(self): self.conn.commit()
+    def rollback(self): self.conn.rollback()
+    def close(self):
+        try: self.cur.close()
+        finally: self.conn.close()
+
 def db():
-    c=sqlite3.connect(DB); c.row_factory=sqlite3.Row
-    return c
+    return DBConnection()
+
+def _sql_statements(text):
+    """Split the schema file into single statements, dropping -- comments."""
+    body="\n".join(line for line in text.splitlines() if not line.strip().startswith("--"))
+    for chunk in body.split(";"):
+        stmt=chunk.strip()
+        if stmt:
+            yield stmt
 
 def init_db():
+    # The database itself must exist before a connection can select it.
+    root=pymysql.connect(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,charset="utf8mb4")
+    try:
+        with root.cursor() as cur:
+            cur.execute("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" % DB_NAME.replace("`","``"))
+        root.commit()
+    finally:
+        root.close()
+
+    if not os.path.exists(SQL_FILE):
+        raise RuntimeError("Schema file not found: %s" % SQL_FILE)
+    with open(SQL_FILE,encoding="utf-8") as fh:
+        statements=list(_sql_statements(fh.read()))
+
     c=db()
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT, role TEXT DEFAULT 'user');
-    CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY, tin TEXT, name TEXT NOT NULL, address TEXT, phone TEXT);
-    CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, code TEXT, description TEXT NOT NULL, price REAL NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY, invoice_no TEXT UNIQUE, invoice_date TEXT, supply_date TEXT, customer_id INTEGER, salesperson TEXT, quote_ref TEXT, customer_po TEXT, delivery_address TEXT, payment_mode TEXT, terms TEXT, subtotal REAL, vat REAL, total REAL, amount_words TEXT, status TEXT DEFAULT 'Issued', created_by TEXT, created_at TEXT);
-    CREATE TABLE IF NOT EXISTS invoice_items(id INTEGER PRIMARY KEY, invoice_id INTEGER, item_code TEXT, description TEXT, unit_price REAL, qty REAL, extended REAL);
-    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
-    CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, username TEXT, action TEXT, detail TEXT, created_at TEXT);
-    """)
-    if not c.execute("SELECT id FROM users LIMIT 1").fetchone():
-        c.execute("INSERT INTO users(username,password,role) VALUES(?,?,?)",
-                  ("admin",generate_password_hash(os.environ.get("CITL_ADMIN_PASSWORD","ChangeMe123!")),"admin"))
-    defaults={"company_tin":"102436385","company_name":"Cyrus Information Technologies (Pvt) Ltd",
-    "company_address":"No 30, Dharmarama Road,\\nColombo - 06\\nSri Lanka",
-    "company_phone":"(+94) 11 227 8921","footer":"No 30, Dharmarama Road, Colombo-6, Sri Lanka. 00600, Sri Lanka. Tel: (94) 011 22 78 921 Email: sales@cyrusit.lk",
-    "bank_text":"Payment should be made by cheque or fund transfer. Cheque to be drawn in favour of “\\nPayment - “Cyrus Information Technologies (Pvt) Ltd” / Sampath Bank PLC / Battaramulla Branch / AC# 106114025425 / AC # 006110011383",
-    "vat_rate":"18","company_code":"CITL","next_sequence":"","sequence_year":"","sequence_month":"",
-    "br_text":"BR - PV 106116"}
-    for k,v in defaults.items(): c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",(k,v))
-    c.commit(); c.close()
+    try:
+        for stmt in statements:
+            head=stmt.lstrip().upper()
+            if head.startswith("CREATE DATABASE") or head.startswith("USE "):
+                continue
+            c.execute(stmt)
+        if not c.execute("SELECT id FROM users LIMIT 1").fetchone():
+            c.execute("INSERT INTO users(username,password,role) VALUES(%s,%s,%s)",
+                      ("admin",generate_password_hash(os.environ.get("CITL_ADMIN_PASSWORD","ChangeMe123!")),"admin"))
+        c.commit()
+    finally:
+        c.close()
 
 def setting(k):
-    c=db(); r=c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone(); c.close()
-    return r["value"] if r else ""
+    c=db()
+    try:
+        r=c.execute("SELECT setting_value AS v FROM settings WHERE setting_key=%s",(k,)).fetchone()
+    finally:
+        c.close()
+    return r["v"] if r and r["v"] is not None else ""
 
 def log(action,detail):
-    c=db(); c.execute("INSERT INTO logs(username,action,detail,created_at) VALUES(?,?,?,?)",
-        (session.get("username","system"),action,detail,datetime.now().isoformat(timespec="seconds"))); c.commit(); c.close()
+    c=db(); c.execute("INSERT INTO logs(username,action,detail,created_at) VALUES(%s,%s,%s,%s)",
+        (session.get("username","system"),action,detail,datetime.now().strftime("%Y-%m-%d %H:%M:%S"))); c.commit(); c.close()
 
 def login_required(f):
     @wraps(f)
@@ -93,8 +132,13 @@ def make_invoice_no(inv_date,seq):
 
 def _fmt_date(val):
     if not val: return ""
-    try: return datetime.strptime(val,"%Y-%m-%d").strftime("%d/%m/%Y")
-    except ValueError: return val
+    if isinstance(val,(datetime,date)): return val.strftime("%d/%m/%Y")
+    try: return datetime.strptime(str(val),"%Y-%m-%d").strftime("%d/%m/%Y")
+    except ValueError: return str(val)
+
+def _as_date(val):
+    if isinstance(val,(datetime,date)): return val
+    return datetime.strptime(str(val),"%Y-%m-%d")
 
 def _fmt_num(val):
     return f"{float(val or 0):,.2f}"
@@ -102,8 +146,8 @@ def _fmt_num(val):
 def get_invoice_export_data(iid):
     c=db()
     inv=c.execute("""SELECT i.*,cu.tin,cu.name,cu.address,cu.phone FROM invoices i
-        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=?""",(iid,)).fetchone()
-    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id",(iid,)).fetchall()
+        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=%s""",(iid,)).fetchone()
+    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=%s ORDER BY id",(iid,)).fetchall()
     c.close()
     if not inv: return None
     return {
@@ -374,18 +418,18 @@ def export_docx(iid):
 def export_workbook(inv_id):
     c=db()
     inv=c.execute("""SELECT i.*,cu.tin,cu.name,cu.address,cu.phone FROM invoices i
-        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=?""",(inv_id,)).fetchone()
-    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id",(inv_id,)).fetchall()
+        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=%s""",(inv_id,)).fetchone()
+    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=%s ORDER BY id",(inv_id,)).fetchall()
     c.close()
     wb=load_workbook(TEMPLATE); ws=wb.active
     # Preserve the supplied spreadsheet's layout and cell styling.
     ws["C2"]="Cyrus Information Technologies (Private) Limited"
-    ws["C3"]=setting("br_text"); ws["C7"]=datetime.strptime(inv["invoice_date"],"%Y-%m-%d")
+    ws["C3"]=setting("br_text"); ws["C7"]=_as_date(inv["invoice_date"])
     ws["C7"].number_format="DD/MM/YYYY"; ws["F7"]=inv["invoice_no"]
     ws["A10"]=f"TIN# : {setting('company_tin')}\n"
     ws["A11"]=setting("company_name"); ws["A12"]="No 30, Dharmarama Road,"
     ws["A13"]="Colombo - 06"; ws["A14"]="Sri Lanka"; ws["A15"]=setting("company_phone")
-    ws["C16"]=datetime.strptime(inv["supply_date"],"%Y-%m-%d"); ws["C16"].number_format="DD/MM/YYYY"
+    ws["C16"]=_as_date(inv["supply_date"]); ws["C16"].number_format="DD/MM/YYYY"
     ws["F10"]=inv["tin"] or ""; ws["F11"]="\n".join(x for x in [inv["name"],inv["address"]] if x)
     ws["F15"]=inv["phone"] or ""; ws["F16"]=inv["delivery_address"] or ""
     ws["C19"]=inv["salesperson"] or ""; ws["C20"]=inv["quote_ref"] or ""; ws["C21"]=inv["customer_po"] or ""
@@ -419,8 +463,8 @@ def _dmy(v):
 @app.route("/login",methods=["GET","POST"])
 def login():
     if request.method=="POST":
-        c=db(); u=c.execute("SELECT * FROM users WHERE username=?",(request.form["username"],)).fetchone(); c.close()
-        if u and check_password_hash(u["password"],request.form["password"]):
+        c=db(); u=c.execute("SELECT * FROM users WHERE username=%s",(request.form["username"],)).fetchone(); c.close()
+        if u and u["is_active"] and check_password_hash(u["password"],request.form["password"]):
             session["username"]=u["username"]; session["role"]=u["role"]; log("LOGIN","Signed in"); return redirect("/")
         flash("Invalid username or password")
     return render_template("login.html")
@@ -442,7 +486,7 @@ def home():
 def customers():
     c=db()
     if request.method=="POST":
-        c.execute("INSERT INTO customers(tin,name,address,phone) VALUES(?,?,?,?)",(request.form.get("tin"),request.form["name"],request.form.get("address"),request.form.get("phone"))); c.commit(); log("CUSTOMER_CREATE",request.form["name"])
+        c.execute("INSERT INTO customers(tin,name,address,phone) VALUES(%s,%s,%s,%s)",(request.form.get("tin"),request.form["name"],request.form.get("address"),request.form.get("phone"))); c.commit(); log("CUSTOMER_CREATE",request.form["name"])
     rows=c.execute("SELECT * FROM customers ORDER BY name").fetchall(); c.close()
     return render_template("customers.html", active="customers", rows=rows)
 
@@ -451,7 +495,7 @@ def customers():
 def products():
     c=db()
     if request.method=="POST":
-        c.execute("INSERT INTO products(code,description,price) VALUES(?,?,?)",(request.form.get("code"),request.form["description"],float(request.form["price"]))); c.commit(); log("PRODUCT_CREATE",request.form["description"])
+        c.execute("INSERT INTO products(code,description,price) VALUES(%s,%s,%s)",(request.form.get("code"),request.form["description"],float(request.form["price"]))); c.commit(); log("PRODUCT_CREATE",request.form["description"])
     rows=c.execute("SELECT * FROM products ORDER BY description").fetchall(); c.close()
     return render_template("products.html", active="products", rows=rows)
 
@@ -478,7 +522,7 @@ def _render_invoice_form(inv=None,items=None):
     c=db(); customers=c.execute("SELECT * FROM customers ORDER BY name").fetchall(); products=c.execute("SELECT * FROM products ORDER BY description").fetchall(); c.close()
     today=date.today().isoformat()
     rows=items if items else [{"item_code":"","description":"","unit_price":0,"qty":1,"extended":0}]
-    products_json=[{"code":p["code"] or "","description":p["description"],"price":p["price"]} for p in products]
+    products_json=[{"code":p["code"] or "","description":p["description"],"price":float(p["price"] or 0)} for p in products]
     return render_template("invoice_form.html", active=("invoices" if inv else "new_invoice"), inv=inv, rows=rows,
                            customers=customers, products=products, products_json=products_json,
                            today=today, vat=setting("vat_rate"))
@@ -492,10 +536,10 @@ def new_invoice():
                 flash("Please set the next invoice sequence in Settings before issuing the first invoice."); return redirect("/settings")
             seq=int(setting("next_sequence")); d=_parse_invoice_form(); number=make_invoice_no(d["invoice_date"],seq)
             c=db(); cur=c.execute("""INSERT INTO invoices(invoice_no,invoice_date,supply_date,customer_id,salesperson,quote_ref,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,created_by,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(number,d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],session["username"],datetime.now().isoformat(timespec="seconds")))
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             iid=cur.lastrowid
-            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(?,?,?,?,?,?)",(iid,*line))
-            c.execute("UPDATE settings SET value=? WHERE key='next_sequence'",(str(seq+1),)); c.commit(); c.close()
+            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,*line))
+            c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_sequence'",(str(seq+1),)); c.commit(); c.close()
             log("INVOICE_ISSUED",number); return redirect(url_for("invoice_detail",iid=iid))
         except Exception as e:
             flash("Could not create invoice: "+str(e)); return redirect("/invoice/new")
@@ -504,16 +548,16 @@ def new_invoice():
 @app.route("/invoice/<int:iid>/edit",methods=["GET","POST"])
 @login_required
 def edit_invoice(iid):
-    c=db(); inv=c.execute("SELECT * FROM invoices WHERE id=?",(iid,)).fetchone()
-    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id",(iid,)).fetchall(); c.close()
+    c=db(); inv=c.execute("SELECT * FROM invoices WHERE id=%s",(iid,)).fetchone()
+    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=%s ORDER BY id",(iid,)).fetchall(); c.close()
     if not inv: return "Not found",404
     if request.method=="POST":
         try:
             d=_parse_invoice_form()
-            c=db(); c.execute("""UPDATE invoices SET invoice_date=?,supply_date=?,customer_id=?,salesperson=?,quote_ref=?,customer_po=?,delivery_address=?,payment_mode=?,terms=?,subtotal=?,vat=?,total=?,amount_words=? WHERE id=?""",
+            c=db(); c.execute("""UPDATE invoices SET invoice_date=%s,supply_date=%s,customer_id=%s,salesperson=%s,quote_ref=%s,customer_po=%s,delivery_address=%s,payment_mode=%s,terms=%s,subtotal=%s,vat=%s,total=%s,amount_words=%s WHERE id=%s""",
                 (d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],iid))
-            c.execute("DELETE FROM invoice_items WHERE invoice_id=?",(iid,))
-            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(?,?,?,?,?,?)",(iid,*line))
+            c.execute("DELETE FROM invoice_items WHERE invoice_id=%s",(iid,))
+            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,*line))
             c.commit(); c.close()
             log("INVOICE_UPDATED",inv["invoice_no"]); flash("Invoice updated.")
             return redirect(url_for("invoice_detail",iid=iid))
@@ -540,7 +584,7 @@ def invoice_detail(iid):
 @app.route("/invoice/<int:iid>/xlsx")
 @login_required
 def xlsx(iid):
-    b=export_workbook(iid); c=db(); inv=c.execute("SELECT invoice_no FROM invoices WHERE id=?",(iid,)).fetchone(); c.close()
+    b=export_workbook(iid); c=db(); inv=c.execute("SELECT invoice_no FROM invoices WHERE id=%s",(iid,)).fetchone(); c.close()
     if not inv: return "Not found",404
     log("INVOICE_EXPORT_XLSX",inv["invoice_no"])
     return send_file(b,as_attachment=True,download_name=inv["invoice_no"]+".xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -567,7 +611,7 @@ def settings():
     if request.method=="POST":
         keys=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","br_text"]
         c=db()
-        for k in keys:c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,request.form.get(k,"")))
+        for k in keys:c.execute("INSERT INTO settings(setting_key,setting_value) VALUES(%s,%s) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",(k,request.form.get(k,"")))
         c.commit(); c.close(); log("SETTINGS_UPDATE","Company/invoice settings updated"); flash("Settings saved.")
         return redirect("/settings")
     vals={k:setting(k) for k in ["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","br_text"]}
