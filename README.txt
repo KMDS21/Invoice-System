@@ -107,6 +107,10 @@ USER INTERFACE
   PDF, print view, a Delete action and a "Convert to invoice" action that copies
   its customer, lines, terms and totals into a new invoice using the next invoice
   number.
+- Products & services keeps the catalogue used to prefill invoice lines. Each
+  row has a Delete action with a confirmation prompt; invoices and quotations
+  already saved keep their own copy of the item code, description and price, so
+  deleting a catalogue entry never changes them.
 - The Customers page lets you delete an unused customer. Customers that are
   already referenced by an invoice or quotation are marked "In use" and cannot
   be deleted, so historical documents keep their buyer details.

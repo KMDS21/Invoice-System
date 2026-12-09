@@ -59,6 +59,7 @@
             <th>Code</th>
             <th>Description</th>
             <th class="num">Price (LKR)</th>
+            <th class="actions"></th>
           </tr>
         </thead>
         <tbody>
@@ -67,10 +68,18 @@
             <td class="mono text-xs">{{ x.code or '—' }}</td>
             <td class="font-medium">{{ x.description }}</td>
             <td class="num">{{ x.price|money }}</td>
+            <td class="actions">
+              <form method="post" action="/product/{{ x.id }}/delete" class="inline">
+                <button class="btn btn-ghost btn-sm btn-danger-ghost" type="submit"
+                        data-confirm="Delete product {{ x.description }}? Existing invoices keep their own copy of the line and are not affected.">
+                  {{ ic.icon('trash') }} Delete
+                </button>
+              </form>
+            </td>
           </tr>
           {% endfor %}
           <tr data-filter-empty style="display:none">
-            <td colspan="3" class="table-empty">No products match your search.</td>
+            <td colspan="4" class="table-empty">No products match your search.</td>
           </tr>
         </tbody>
       </table>

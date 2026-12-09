@@ -698,6 +698,25 @@ def products():
     rows=c.execute("SELECT * FROM products ORDER BY description").fetchall(); c.close()
     return render_template("products.html", active="products", rows=rows)
 
+@app.route("/product/<int:pid>/delete",methods=["POST"])
+@login_required
+def product_delete(pid):
+    c=db()
+    p=c.execute("SELECT id,code,description FROM products WHERE id=%s",(pid,)).fetchone()
+    if not p:
+        c.close(); flash("Product not found."); return redirect("/products")
+    try:
+        c.execute("DELETE FROM products WHERE id=%s",(pid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete product: "+str(e)); return redirect("/products")
+    c.close()
+    label=(p["code"]+" · " if p["code"] else "")+p["description"]
+    log("PRODUCT_DELETE",label)
+    flash("Product %s deleted." % p["description"])
+    return redirect("/products")
+
 def _parse_invoice_form():
     invdate=request.form["invoice_date"]; supply=request.form.get("supply_date") or invdate
     codes=request.form.getlist("item_code[]"); descs=request.form.getlist("description[]")
