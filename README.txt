@@ -43,6 +43,8 @@ INSTALLATION (WINDOWS HOST)
       set CITL_DB_NAME=cyrus_invoice
 7. Run:
       py app.py
+   or double-click START_CYRUS_INVOICE.bat, which checks that MySQL is
+   listening on port 3306 first and prints a clear message if it is not.
 8. On the host computer open http://127.0.0.1:5000
    Other computers on the same office LAN use http://HOST-COMPUTER-IP:5000
 9. Allow Python through Windows Defender Firewall on the private network only.
@@ -54,8 +56,13 @@ The app reads these environment variables (defaults shown):
   CITL_DB_USER      root
   CITL_DB_PASSWORD  (empty)
   CITL_DB_NAME      cyrus_invoice
+The MySQL root password set during installation is stored as the Windows user
+variable CITL_DB_PASSWORD (view it with: set CITL_DB_PASSWORD). It is never
+written into the repository or the launcher.
 If the database does not exist, it is created with utf8mb4. The schema in
 cyrus_invoice_mysql.sql is the single source of truth for tables and defaults.
+On this Windows host the MySQL service is named MySQL84 and starts automatically;
+use "net start MySQL84" if it is ever stopped.
 
 MIGRATING EXISTING SQLITE DATA
 The previous build stored data in cyrus_invoice.db. After MySQL is running and
