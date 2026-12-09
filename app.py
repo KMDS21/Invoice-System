@@ -1,5 +1,6 @@
 
-import os, io
+import os, io, zipfile
+from PIL import Image as PILImage
 from datetime import date, datetime
 from functools import wraps
 import pymysql
@@ -18,6 +19,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
 
 APP_DIR=os.path.dirname(os.path.abspath(__file__))
@@ -165,12 +167,18 @@ def get_invoice_export_data(iid):
         "footer": setting("footer"),
     }
 
-def export_pdf(iid):
-    data=get_invoice_export_data(iid)
-    if not data: return None, None
-    inv, items = data["inv"], data["items"]
+def _template_partner_logos():
+    if not os.path.exists(TEMPLATE): return None
+    try:
+        with zipfile.ZipFile(TEMPLATE) as zf:
+            if "xl/media/image2.JPG" in zf.namelist():
+                return io.BytesIO(zf.read("xl/media/image2.JPG"))
+    except Exception:
+        return None
+    return None
+
+def build_invoice_pdf(data, inv, items):
     out=io.BytesIO()
-    doc=SimpleDocTemplate(out,pagesize=A4,leftMargin=14*mm,rightMargin=14*mm,topMargin=12*mm,bottomMargin=12*mm)
     styles=getSampleStyleSheet()
     normal=ParagraphStyle("InvNormal",parent=styles["Normal"],fontName="Helvetica",fontSize=9,leading=12)
     small=ParagraphStyle("InvSmall",parent=styles["Normal"],fontName="Helvetica",fontSize=8,leading=10.5,textColor=colors.HexColor("#444444"))
@@ -178,6 +186,32 @@ def export_pdf(iid):
     title_style=ParagraphStyle("InvTitle",parent=styles["Normal"],fontName="Helvetica-Bold",fontSize=15,leading=18,textColor=colors.HexColor("#172d62"))
     right_style=ParagraphStyle("InvRight",parent=normal,alignment=2)
     right_bold=ParagraphStyle("InvRightBold",parent=bold,alignment=2)
+
+    addr_tbl=None; addr_h=0
+    if data["footer"]:
+        addr_style=ParagraphStyle("InvAddr",parent=small,alignment=1,fontSize=8,leading=10.5,
+                                  textColor=colors.HexColor("#17233b"))
+        addr_tbl=Table([[Paragraph(data["footer"],addr_style)]],colWidths=[182*mm])
+        addr_tbl.setStyle(TableStyle([
+            ("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#e8f0fe")),
+            ("BOX",(0,0),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
+            ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
+            ("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6),
+        ]))
+        _,addr_h=addr_tbl.wrap(182*mm,40*mm)
+
+    partner_stream=_template_partner_logos()
+    banner_w=182*mm; banner_h=0; partner_reader=None
+    if partner_stream:
+        with PILImage.open(partner_stream) as pim:
+            pw,ph=pim.size
+        partner_stream.seek(0)
+        banner_h=banner_w*(ph/pw) if pw else 19*mm
+        partner_reader=ImageReader(partner_stream)
+
+    bottom_edge=8*mm
+    reserved_bottom=bottom_edge+banner_h+(addr_h+2*mm if addr_tbl else 0)+(2*mm if banner_h and addr_tbl else 0)+4*mm
+    doc=SimpleDocTemplate(out,pagesize=A4,leftMargin=14*mm,rightMargin=14*mm,topMargin=12*mm,bottomMargin=max(12*mm,reserved_bottom))
 
     story=[]
     logo_cell=RLImage(LOGO,width=20*mm,height=20*mm) if os.path.exists(LOGO) else ""
@@ -253,8 +287,8 @@ def export_pdf(iid):
     item_tbl.setStyle(TableStyle([
         ("BOX",(0,0),(-1,n_items),0.6,colors.HexColor("#c7d2e4")),
         ("INNERGRID",(0,0),(-1,n_items),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#172d62")),
-        ("TEXTCOLOR",(0,0),(-1,0),colors.white),
+        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#dbeafe")),
+        ("TEXTCOLOR",(0,0),(-1,0),colors.HexColor("#172d62")),
         ("SPAN",(3,n_items+1),(4,n_items+1)),
         ("SPAN",(3,n_items+2),(4,n_items+2)),
         ("SPAN",(3,n_items+3),(4,n_items+3)),
@@ -282,12 +316,25 @@ def export_pdf(iid):
     ],colWidths=[45.5*mm,45.5*mm,45.5*mm,45.5*mm])
     sig_tbl.setStyle(TableStyle([("ALIGN",(0,0),(-1,-1),"CENTER"),("TOPPADDING",(0,0),(-1,-1),2),("BOTTOMPADDING",(0,0),(-1,-1),2)]))
     story.extend([sig_tbl,Spacer(1,6*mm)])
-    if data["footer"]:
-        story.append(Paragraph(data["footer"],ParagraphStyle("InvFoot",parent=small,alignment=1)))
 
-    doc.build(story)
+    def _draw_bottom_footer(canvas,_doc):
+        canvas.saveState()
+        y=bottom_edge
+        if partner_reader:
+            canvas.drawImage(partner_reader,14*mm,y,width=banner_w,height=banner_h,preserveAspectRatio=True,mask="auto")
+            y+=banner_h+2*mm
+        if addr_tbl:
+            addr_tbl.drawOn(canvas,14*mm,y)
+        canvas.restoreState()
+
+    doc.build(story,onFirstPage=_draw_bottom_footer,onLaterPages=_draw_bottom_footer)
     out.seek(0)
-    return out, inv["invoice_no"]
+    return out
+
+def export_pdf(iid):
+    data=get_invoice_export_data(iid)
+    if not data: return None, None
+    return build_invoice_pdf(data, data["inv"], data["items"]), data["inv"]["invoice_no"]
 
 def _set_cell_bg(cell,hex_color):
     shading=OxmlElement("w:shd")
@@ -301,7 +348,8 @@ def export_docx(iid):
     doc=Document()
     for sec in doc.sections:
         sec.page_width=Inches(8.27); sec.page_height=Inches(11.69)
-        sec.top_margin=Inches(0.5); sec.bottom_margin=Inches(0.5)
+        sec.top_margin=Inches(0.5); sec.bottom_margin=Inches(1.55)
+        sec.footer_distance=Inches(0.15)
         sec.left_margin=Inches(0.55); sec.right_margin=Inches(0.55)
     doc.styles["Normal"].font.name="Arial"
     doc.styles["Normal"].font.size=Pt(9.5)
@@ -361,8 +409,8 @@ def export_docx(iid):
     headers=["#","Item Code","Description","Unit Price","Qty","Extended Price"]
     widths=[Inches(0.4),Inches(0.95),Inches(2.85),Inches(1.0),Inches(0.65),Inches(1.25)]
     for i,h in enumerate(headers):
-        cell=tbl.rows[0].cells[i]; cell.width=widths[i]; _set_cell_bg(cell,"172D62")
-        p=cell.paragraphs[0]; run=p.add_run(h); run.bold=True; run.font.color.rgb=RGBColor(0xFF,0xFF,0xFF)
+        cell=tbl.rows[0].cells[i]; cell.width=widths[i]; _set_cell_bg(cell,"DBEAFE")
+        p=cell.paragraphs[0]; run=p.add_run(h); run.bold=True; run.font.color.rgb=RGBColor(0x17,0x2D,0x62)
         if i>=3: p.alignment=WD_ALIGN_PARAGRAPH.RIGHT
     for idx,it in enumerate(items,start=1):
         row=tbl.add_row().cells
@@ -406,11 +454,25 @@ def export_docx(iid):
         p_lbl=sig.rows[1].cells[i].paragraphs[0]; p_lbl.alignment=WD_ALIGN_PARAGRAPH.CENTER
         r=p_lbl.add_run(lbl); r.font.size=Pt(8.5); r.font.color.rgb=RGBColor(0x44,0x44,0x44)
 
+    sec=doc.sections[0]
+    ftr=sec.footer
+    empty_p=ftr.paragraphs[0] if ftr.paragraphs else None
     if data["footer"]:
-        p_foot=doc.add_paragraph(data["footer"])
-        p_foot.alignment=WD_ALIGN_PARAGRAPH.CENTER
-        p_foot.paragraph_format.space_before=Pt(10)
-        for run in p_foot.runs: run.font.size=Pt(8); run.font.color.rgb=RGBColor(0x55,0x55,0x55)
+        ftbl=ftr.add_table(rows=1,cols=1,width=Inches(7.17))
+        ftbl.style="Table Grid"
+        fcell=ftbl.rows[0].cells[0]
+        _set_cell_bg(fcell,"E8F0FE")
+        fp=fcell.paragraphs[0]; fp.alignment=WD_ALIGN_PARAGRAPH.CENTER
+        fp.paragraph_format.space_before=Pt(2); fp.paragraph_format.space_after=Pt(2)
+        fr=fp.add_run(data["footer"]); fr.font.size=Pt(8); fr.font.color.rgb=RGBColor(0x17,0x23,0x3B)
+    if empty_p is not None and (data["footer"] or _template_partner_logos()):
+        empty_p._element.getparent().remove(empty_p._element)
+    partner_stream=_template_partner_logos()
+    if partner_stream:
+        p_logo=ftr.add_paragraph()
+        p_logo.alignment=WD_ALIGN_PARAGRAPH.CENTER
+        p_logo.paragraph_format.space_before=Pt(4); p_logo.paragraph_format.space_after=Pt(0)
+        p_logo.add_run().add_picture(partner_stream,width=Inches(7.17))
 
     out=io.BytesIO(); doc.save(out); out.seek(0)
     return out, inv["invoice_no"]
@@ -449,6 +511,11 @@ def export_workbook(inv_id):
     if os.path.exists(LOGO):
         try:
             im=XLImage(LOGO); im.width=85; im.height=85; ws.add_image(im,"A1")
+        except Exception: pass
+    partner_stream=_template_partner_logos()
+    if partner_stream:
+        try:
+            pim=XLImage(partner_stream); pim.width=640; pim.height=67; ws.add_image(pim,"A53")
         except Exception: pass
     out=io.BytesIO(); wb.save(out); out.seek(0); return out
 
@@ -594,8 +661,9 @@ def xlsx(iid):
 def pdf(iid):
     b,inv_no=export_pdf(iid)
     if not b: return "Not found",404
-    log("INVOICE_EXPORT_PDF",inv_no)
-    return send_file(b,as_attachment=True,download_name=inv_no+".pdf",mimetype="application/pdf")
+    inline=request.args.get("inline")=="1"
+    log("INVOICE_PRINT_PDF" if inline else "INVOICE_EXPORT_PDF",inv_no)
+    return send_file(b,as_attachment=not inline,download_name=inv_no+".pdf",mimetype="application/pdf")
 
 @app.route("/invoice/<int:iid>/docx")
 @login_required
@@ -604,6 +672,67 @@ def docx_export(iid):
     if not b: return "Not found",404
     log("INVOICE_EXPORT_DOCX",inv_no)
     return send_file(b,as_attachment=True,download_name=inv_no+".docx",mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+SETTING_KEYS=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","br_text"]
+
+def settings_from_form(form):
+    """Current form values, falling back to stored settings for missing keys."""
+    vals={}
+    for k in SETTING_KEYS:
+        v=form.get(k)
+        vals[k]=setting(k) if v is None else v
+    return vals
+
+def _preview_number(vals):
+    seq="".join(ch for ch in (vals.get("next_sequence") or "") if ch.isdigit())
+    seq=int(seq) if seq else 1
+    code=(vals.get("company_code") or "CITL").strip() or "CITL"
+    return "%s_%s_%05d" % (date.today().strftime("%y%b").upper(),code,seq)
+
+def preview_invoice_data(vals):
+    """Sample invoice used by the Settings live preview (never written to MySQL)."""
+    today=date.today().isoformat()
+    items=[
+        {"item_code":"SAMPLE-1","description":"Sample product line","unit_price":650.0,"qty":2,"extended":1300.0},
+        {"item_code":"SERVICE","description":"Sample service line","unit_price":1000.0,"qty":1,"extended":1000.0},
+    ]
+    subtotal=sum(it["extended"] for it in items)
+    try: rate=float(vals.get("vat_rate") or 0)
+    except (TypeError,ValueError): rate=0.0
+    vat=subtotal*rate/100
+    total=subtotal+vat
+    inv={
+        "invoice_no":_preview_number(vals),
+        "invoice_date":today,"supply_date":today,
+        "salesperson":"Sample User","quote_ref":"Q-0001","customer_po":"PO-0001",
+        "tin":"000000000","name":"Sample Customer (Pvt) Ltd",
+        "address":"No 1, Sample Road\nColombo - 01\nSri Lanka","phone":"(+94) 11 000 0000",
+        "delivery_address":"Same as billing address",
+        "payment_mode":"Bank Transfer","terms":"30 days",
+        "subtotal":subtotal,"vat":vat,"total":total,"amount_words":amount_words(total),
+    }
+    return {
+        "inv":inv,"items":items,
+        "inv_date":_fmt_date(today),"supply_date":_fmt_date(today),
+        "company_name":vals.get("company_name") or "Cyrus Information Technologies (Pvt) Ltd",
+        "company_tin":vals.get("company_tin") or "",
+        "company_address":(vals.get("company_address") or "").replace("\\n","\n"),
+        "company_phone":vals.get("company_phone") or "",
+        "br_text":vals.get("br_text") or "",
+        "vat_rate":vals.get("vat_rate") or "18",
+        "bank_text":(vals.get("bank_text") or "").replace("\\n","\n"),
+        "footer":vals.get("footer") or "",
+    }
+
+@app.route("/settings/preview.pdf",methods=["POST"])
+@login_required
+def settings_preview_pdf():
+    vals=settings_from_form(request.form)
+    data=preview_invoice_data(vals)
+    pdf=build_invoice_pdf(data,data["inv"],data["items"])
+    resp=send_file(pdf,mimetype="application/pdf",download_name="invoice-preview.pdf")
+    resp.headers["Cache-Control"]="no-store, max-age=0"
+    return resp
 
 @app.route("/settings",methods=["GET","POST"])
 @login_required

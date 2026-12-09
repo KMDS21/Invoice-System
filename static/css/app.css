@@ -707,7 +707,75 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 /* --------------------------------------------------------------------------
-   20. Print — invoices only
+   20. Settings — live invoice preview
+   -------------------------------------------------------------------------- */
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 42%);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.settings-preview {
+  position: sticky; top: 4.5rem;
+  display: flex; flex-direction: column;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--card));
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.settings-preview-head {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.settings-preview-head > div { min-width: 0; margin-right: auto; }
+.settings-preview-title { font-size: 0.8125rem; font-weight: 600; }
+.settings-preview-sub { font-size: 0.6875rem; color: hsl(var(--muted-foreground)); }
+
+.settings-preview-frame {
+  position: relative;
+  aspect-ratio: 210 / 297;
+  background: #fff;
+}
+.settings-preview-frame iframe {
+  width: 100%; height: 100%; border: 0; display: block; background: #fff;
+}
+.settings-preview-status {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: hsl(var(--background) / 0.72);
+  font-size: 0.75rem; color: hsl(var(--muted-foreground));
+  pointer-events: none;
+}
+.settings-preview-status[hidden] { display: none; }
+
+.settings-preview-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.55rem 0.9rem;
+  border-top: 1px solid hsl(var(--border));
+  font-size: 0.6875rem; color: hsl(var(--muted-foreground));
+}
+.settings-preview-pulse {
+  width: 0.5rem; height: 0.5rem; border-radius: 999px; flex: none;
+  background: hsl(var(--muted-foreground) / 0.4);
+}
+.settings-preview-pulse.is-busy {
+  background: hsl(var(--primary));
+  animation: preview-pulse 1s ease-in-out infinite;
+}
+@keyframes preview-pulse { 50% { opacity: 0.25; } }
+
+@media (max-width: 1100px) {
+  .settings-layout { grid-template-columns: 1fr; }
+  .settings-preview { position: static; order: -1; }
+  .settings-preview-frame { aspect-ratio: auto; height: min(70vh, 640px); }
+}
+
+/* --------------------------------------------------------------------------
+   21. Print — invoices only
    -------------------------------------------------------------------------- */
 /* the invoice document only exists for printing */
 .print-only { display: none; }
@@ -725,7 +793,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .screen-only { display: none !important; }
   .print-only { display: block !important; }
 
-  .print-doc { color: #17233b; font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.35; }
+  .print-doc { color: #17233b; font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.35; padding-bottom: 34mm; }
   .print-doc table { width: 100%; border-collapse: collapse; }
   .print-doc .pre { white-space: pre-line; }
   .print-doc .r { text-align: right; }
@@ -739,6 +807,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .doc-company-name { font-size: 15pt; font-weight: 700; color: #172d62; line-height: 1.15; }
   .doc-br { font-size: 8pt; color: #555; margin-top: 2px; }
   .doc-tax { font-size: 12pt; font-weight: 700; color: #174c9c; margin-top: 7pt; }
+
+  .doc-bottom-footer {
+    position: fixed; bottom: 0; left: 0; right: 0;
+  }
+  .doc-address-box {
+    margin-top: 0; padding: 2.5mm 4mm;
+    background: #e8f0fe; border: 0.5pt solid #c7d2e4;
+    text-align: center; font-size: 8pt; color: #17233b;
+  }
+  .doc-partner-logos {
+    width: 100%; height: auto; display: block; margin-top: 2mm;
+  }
 
   .doc-meta { margin-top: 4mm; }
   .doc-meta th, .doc-meta td,
@@ -757,7 +837,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .doc-party .small { font-size: 8pt; }
 
   .doc-items { margin-top: 5mm; }
-  .doc-items thead th { background: #172d62; color: #fff; font-weight: 700; }
+  .doc-items thead th { background: #dbeafe; color: #172d62; font-weight: 700; }
   .doc-items tfoot td { border: 0.4pt solid #d5ddea; }
   .doc-items tfoot .doc-grand td { background: #edf3ff; font-weight: 700; }
 

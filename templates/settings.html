@@ -11,99 +11,125 @@
   </div>
 </div>
 
-<form method="post">
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <div class="card-title">Company identity</div>
-        <div class="card-description">Seller details printed on every invoice.</div>
+<div class="settings-layout">
+  <form method="post" class="settings-form" data-preview-form autocomplete="off">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Company identity</div>
+          <div class="card-description">Seller details printed on every invoice.</div>
+        </div>
+      </div>
+      <div class="card-content">
+        <div class="form-grid">
+          <div class="field span-2">
+            <label class="label" for="company_name">Company name</label>
+            <input class="input" id="company_name" name="company_name" value="{{ vals.company_name or '' }}">
+          </div>
+          <div class="field">
+            <label class="label" for="company_tin">Company TIN</label>
+            <input class="input" id="company_tin" name="company_tin" value="{{ vals.company_tin or '' }}">
+          </div>
+          <div class="field">
+            <label class="label" for="company_phone">Telephone</label>
+            <input class="input" id="company_phone" name="company_phone" value="{{ vals.company_phone or '' }}">
+          </div>
+          <div class="field">
+            <label class="label" for="br_text">BR reference</label>
+            <input class="input" id="br_text" name="br_text" value="{{ vals.br_text or '' }}">
+          </div>
+          <div class="field span-2">
+            <label class="label" for="company_address">Company address</label>
+            <textarea class="textarea" id="company_address" name="company_address" rows="3">{{ vals.company_address or '' }}</textarea>
+            <span class="hint">Use <span class="kbd">\n</span> to force a line break.</span>
+          </div>
+        </div>
       </div>
     </div>
-    <div class="card-content">
-      <div class="form-grid">
-        <div class="field span-2">
-          <label class="label" for="company_name">Company name</label>
-          <input class="input" id="company_name" name="company_name" value="{{ vals.company_name or '' }}">
+
+    <div class="card mt-4">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Invoice defaults</div>
+          <div class="card-description">Numbering scheme, VAT and the document footer.</div>
         </div>
+      </div>
+      <div class="card-content">
+        <div class="form-grid">
+          <div class="field">
+            <label class="label" for="company_code">Company code</label>
+            <input class="input" id="company_code" name="company_code" value="{{ vals.company_code or '' }}">
+            <span class="hint">Used in the invoice number, e.g. <span class="mono">DEC_CITL_00852</span>.</span>
+          </div>
+          <div class="field">
+            <label class="label" for="vat_rate">VAT rate (%)</label>
+            <input class="input" id="vat_rate" name="vat_rate" type="number" step="0.01" min="0" value="{{ vals.vat_rate or '18' }}">
+          </div>
+          <div class="field">
+            <label class="label" for="next_sequence">Next invoice sequence</label>
+            <input class="input" id="next_sequence" name="next_sequence" inputmode="numeric" value="{{ vals.next_sequence or '' }}" placeholder="e.g. 00852">
+            <span class="hint">Numeric only. Increments automatically after each invoice.</span>
+          </div>
+          <div class="field span-2">
+            <label class="label" for="footer">Invoice footer</label>
+            <textarea class="textarea" id="footer" name="footer" rows="2">{{ vals.footer or '' }}</textarea>
+          </div>
+        </div>
+
+        {% if not vals.next_sequence %}
+        <div class="alert alert-warning mt-4">
+          {{ ic.icon('alert') }}
+          <div>
+            <div class="alert-title">Set the next sequence before issuing invoices</div>
+            <div>New invoices cannot be created until a starting number is saved.</div>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card mt-4">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Banking instructions</div>
+          <div class="card-description">Printed in the payment block of the invoice.</div>
+        </div>
+      </div>
+      <div class="card-content">
         <div class="field">
-          <label class="label" for="company_tin">Company TIN</label>
-          <input class="input" id="company_tin" name="company_tin" value="{{ vals.company_tin or '' }}">
-        </div>
-        <div class="field">
-          <label class="label" for="company_phone">Telephone</label>
-          <input class="input" id="company_phone" name="company_phone" value="{{ vals.company_phone or '' }}">
-        </div>
-        <div class="field">
-          <label class="label" for="br_text">BR reference</label>
-          <input class="input" id="br_text" name="br_text" value="{{ vals.br_text or '' }}">
-        </div>
-        <div class="field span-2">
-          <label class="label" for="company_address">Company address</label>
-          <textarea class="textarea" id="company_address" name="company_address" rows="3">{{ vals.company_address or '' }}</textarea>
+          <label class="label" for="bank_text">Bank / payment text</label>
+          <textarea class="textarea" id="bank_text" name="bank_text" rows="4">{{ vals.bank_text or '' }}</textarea>
           <span class="hint">Use <span class="kbd">\n</span> to force a line break.</span>
         </div>
       </div>
+      <div class="card-footer">
+        <button class="btn btn-default" type="submit">{{ ic.icon('check') }} Save settings</button>
+      </div>
     </div>
-  </div>
+  </form>
 
-  <div class="card mt-4">
-    <div class="card-header">
+  <aside class="settings-preview no-print" aria-label="Invoice PDF preview">
+    <div class="settings-preview-head">
       <div>
-        <div class="card-title">Invoice defaults</div>
-        <div class="card-description">Numbering scheme, VAT and the document footer.</div>
+        <div class="settings-preview-title">Invoice preview</div>
+        <div class="settings-preview-sub">Live A4 PDF · updates as you type</div>
       </div>
+      <a class="btn btn-outline btn-sm" data-preview-open href="#" target="_blank" rel="noopener">
+        {{ ic.icon('file-text') }} Open
+      </a>
     </div>
-    <div class="card-content">
-      <div class="form-grid">
-        <div class="field">
-          <label class="label" for="company_code">Company code</label>
-          <input class="input" id="company_code" name="company_code" value="{{ vals.company_code or '' }}">
-          <span class="hint">Used in the invoice number, e.g. <span class="mono">DEC_CITL_00852</span>.</span>
-        </div>
-        <div class="field">
-          <label class="label" for="vat_rate">VAT rate (%)</label>
-          <input class="input" id="vat_rate" name="vat_rate" type="number" step="0.01" min="0" value="{{ vals.vat_rate or '18' }}">
-        </div>
-        <div class="field">
-          <label class="label" for="next_sequence">Next invoice sequence</label>
-          <input class="input" id="next_sequence" name="next_sequence" inputmode="numeric" value="{{ vals.next_sequence or '' }}" placeholder="e.g. 00852">
-          <span class="hint">Numeric only. Increments automatically after each invoice.</span>
-        </div>
-        <div class="field span-2">
-          <label class="label" for="footer">Invoice footer</label>
-          <textarea class="textarea" id="footer" name="footer" rows="2">{{ vals.footer or '' }}</textarea>
-        </div>
-      </div>
+    <div class="settings-preview-frame">
+      <iframe id="settings-pdf-preview" title="Invoice PDF preview"></iframe>
+      <div class="settings-preview-status" data-preview-status>Building preview…</div>
+    </div>
+    <div class="settings-preview-foot">
+      <span>Sample invoice · not saved until you click Save</span>
+      <span class="settings-preview-pulse" data-preview-pulse aria-hidden="true"></span>
+    </div>
+  </aside>
+</div>
+{% endblock %}
 
-      {% if not vals.next_sequence %}
-      <div class="alert alert-warning mt-4">
-        {{ ic.icon('alert') }}
-        <div>
-          <div class="alert-title">Set the next sequence before issuing invoices</div>
-          <div>New invoices cannot be created until a starting number is saved.</div>
-        </div>
-      </div>
-      {% endif %}
-    </div>
-  </div>
-
-  <div class="card mt-4">
-    <div class="card-header">
-      <div>
-        <div class="card-title">Banking instructions</div>
-        <div class="card-description">Printed in the payment block of the invoice.</div>
-      </div>
-    </div>
-    <div class="card-content">
-      <div class="field">
-        <label class="label" for="bank_text">Bank / payment text</label>
-        <textarea class="textarea" id="bank_text" name="bank_text" rows="4">{{ vals.bank_text or '' }}</textarea>
-        <span class="hint">Use <span class="kbd">\n</span> to force a line break.</span>
-      </div>
-    </div>
-    <div class="card-footer">
-      <button class="btn btn-default" type="submit">{{ ic.icon('check') }} Save settings</button>
-    </div>
-  </div>
-</form>
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/settings-preview.js') }}" defer></script>
 {% endblock %}
