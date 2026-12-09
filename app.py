@@ -793,7 +793,7 @@ def _render_quotation_form(q=None,items=None):
     default_valid=(date.today()+timedelta(days=30)).isoformat()
     rows=items if items else [{"item_code":"","description":"","unit_price":0,"qty":1,"extended":0}]
     products_json=[{"code":p["code"] or "","description":p["description"],"price":float(p["price"] or 0)} for p in products]
-    return render_template("quotation_form.html", active="quotations", q=q, rows=rows,
+    return render_template("quotation_form.html", active=("quotations" if q else "new_quotation"), q=q, rows=rows,
                            customers=customers, products=products, products_json=products_json,
                            today=today, default_valid=default_valid, vat=setting("vat_rate"),
                            statuses=QUOTATION_STATUSES)

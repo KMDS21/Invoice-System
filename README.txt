@@ -93,8 +93,8 @@ FIRST-TIME SETUP
 - Add customers and products before creating invoices.
 
 USER INTERFACE
-- Left sidebar navigation (Dashboard, New invoice, Registry, Quotations, Customers,
-  Products & services, Activity log, Settings). The top bar holds the current
+- Left sidebar navigation (Dashboard, New invoice, New quotation, Registry, Quotations,
+  Customers, Products & services, Activity log, Settings). The top bar holds the current
   page title, the snow toggle, the dark-mode toggle and the user menu.
 - Registry lists every invoice newest first. Expand a row (chevron) to see the
   products sold on it, and the search box matches both invoice numbers and
