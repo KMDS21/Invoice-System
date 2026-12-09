@@ -7,9 +7,13 @@ WHAT THIS BUILD DOES
 - Stores customers, products/services, issued invoices and audit logs in a central MySQL 8.0+ database.
 - Creates the database and tables from cyrus_invoice_mysql.sql on first start.
 - Generates invoice numbers in YYMMM_CITL_##### format.
+- Issues quotations in a separate YYMMM_CITL_Q##### series, with their own
+  status workflow (Draft, Sent, Accepted, Rejected, Expired, Converted) and an
+  optional one-click conversion to an invoice.
 - Calculates line extensions, supply total, VAT (default 18%), total and amount in words.
 - Exports the invoice using the supplied Excel workbook as the formatting template.
-- PDF conversion is available when LibreOffice is installed on the host computer.
+- Generates PDF invoices directly with ReportLab (no LibreOffice required) and
+  Word/Excel exports with python-docx/openpyxl.
 - Keeps the uploaded workbook's cell layout and styles as the basis of the output.
 
 IMPORTANT TEMPLATE NOTES
@@ -83,17 +87,23 @@ FIRST-TIME SETUP
 - Open Settings.
 - Set "Next Sequence" to the next invoice number to issue (numeric only, e.g. 00852).
   The requested starting number is intentionally not assumed because the user said they will specify it.
+- Set "Next quotation sequence" if you want quotations to start at a number other
+  than 1; quotations use their own series and never affect invoice numbering.
 - Confirm company details, footer, bank instructions, VAT percentage and company code.
 - Add customers and products before creating invoices.
 
 USER INTERFACE
-- Left sidebar navigation (Dashboard, New invoice, Registry, Customers,
+- Left sidebar navigation (Dashboard, New invoice, Registry, Quotations, Customers,
   Products & services, Activity log, Settings). The top bar holds the current
   page title, the snow toggle, the dark-mode toggle and the user menu.
 - Registry lists every invoice newest first. Expand a row (chevron) to see the
   products sold on it, and the search box matches both invoice numbers and
   product descriptions. Products themselves are managed on the separate
   Products & services page.
+- Quotations lists every quotation newest first, with search, expandable product
+  rows, a status badge and an inline status selector. Each quotation has its own
+  PDF, print view and a "Convert to invoice" action that copies its customer,
+  lines, terms and totals into a new invoice using the next invoice number.
 - Light and dark themes: the moon/sun button in the top bar remembers the
   choice in the browser. On a first visit the theme follows the operating
   system setting.
@@ -126,4 +136,4 @@ KNOWN FIRST-BUILD LIMITATIONS
 - The supplied template has 11 item rows; this version limits invoices to 11 lines.
 - Customer/product edit screens and per-user account administration are not yet included.
 - Existing invoice records are preserved in the Registry; open any invoice to view, edit, print or download it.
-- PDF export requires LibreOffice on the Windows host. Excel export uses openpyxl and preserves workbook formatting.
+- Excel export uses openpyxl and preserves workbook formatting; PDF invoices are generated with ReportLab.

@@ -1,0 +1,357 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% from 'components/_badges.html' import status_badge %}
+{% block title %}{{ q.quotation_no }} · Cyrus Invoice{% endblock %}
+{% block page_title %}Quotation {{ q.quotation_no }}{% endblock %}
+
+{% block content %}
+{# ============================ SCREEN VIEW ============================ #}
+<div class="screen-only">
+  <div class="page-header no-print">
+    <div>
+      <div class="row wrap">
+        <h1 class="page-title">{{ q.quotation_no }}</h1>
+        {{ status_badge(q.display_status) }}
+      </div>
+      <p class="page-sub">{{ q.name or 'Walk-in / not specified' }} · {{ q.quotation_date|dmy }}{% if q.valid_until %} · valid until {{ q.valid_until|dmy }}{% endif %}</p>
+    </div>
+    <div class="row wrap">
+      <a class="btn btn-outline" href="/quotation/{{ q.id }}/edit">{{ ic.icon('pencil') }} Edit</a>
+      <a class="btn btn-outline" href="/quotation/{{ q.id }}/pdf">{{ ic.icon('download') }} PDF</a>
+      <button class="btn btn-outline" type="button" onclick="printQuotationPdf({{ q.id }})">{{ ic.icon('printer') }} Print</button>
+      {% if q.converted_invoice_id %}
+      <a class="btn btn-default" href="/invoice/{{ q.converted_invoice_id }}">{{ ic.icon('receipt') }} View invoice</a>
+      {% else %}
+      <form method="post" action="/quotation/{{ q.id }}/convert" class="inline">
+        <button class="btn btn-default" type="submit"
+                data-confirm="Convert {{ q.quotation_no }} to an invoice? The quotation will be marked Converted.">
+          {{ ic.icon('file-plus') }} Convert to invoice
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if q.converted_invoice_id %}
+  <div class="alert alert-info mt-4">
+    {{ ic.icon('check') }}
+    <div>
+      <div class="alert-title">Converted to an invoice</div>
+      <div>This quotation has already been converted. <a class="link" href="/invoice/{{ q.converted_invoice_id }}">Open the invoice</a>.</div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="grid grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Quotation</div>
+          <div class="card-description">Document reference and dates</div>
+        </div>
+      </div>
+      <div class="card-content">
+        <div class="meta-grid">
+          <div class="meta-item">
+            <div class="meta-key">Quotation number</div>
+            <div class="meta-val mono">{{ q.quotation_no }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Quotation date</div>
+            <div class="meta-val">{{ q.quotation_date|dmy }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Valid until</div>
+            <div class="meta-val">{{ q.valid_until|dmy if q.valid_until else '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Sales person</div>
+            <div class="meta-val">{{ q.salesperson or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Customer PO</div>
+            <div class="meta-val">{{ q.customer_po or '—' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Buyer &amp; payment</div>
+          <div class="card-description">Where it goes and how it is paid</div>
+        </div>
+      </div>
+      <div class="card-content">
+        <div class="meta-grid">
+          <div class="meta-item">
+            <div class="meta-key">Customer</div>
+            <div class="meta-val font-medium">{{ q.name or 'Walk-in / not specified' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Purchaser's TIN</div>
+            <div class="meta-val mono">{{ q.tin or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Delivery address</div>
+            <div class="meta-val">{{ q.delivery_address or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Mode of payment</div>
+            <div class="meta-val">{{ q.payment_mode or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Payment terms</div>
+            <div class="meta-val">{{ q.terms or '—' }}</div>
+          </div>
+          <div class="meta-item">
+            <div class="meta-key">Created by</div>
+            <div class="meta-val">{{ q.created_by or '—' }} · {{ q.created_at or '—' }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card mt-4">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Status</div>
+        <div class="card-description">Track the quotation through its lifecycle.</div>
+      </div>
+      {% if not q.converted_invoice_id %}
+      <form method="post" action="/quotation/{{ q.id }}/status" class="row wrap" style="gap:0.5rem;align-items:center">
+        <select class="select select-sm" name="status" aria-label="Quotation status" style="width:auto">
+          {% for s in statuses %}
+          {% if s != 'Converted' %}
+          <option value="{{ s }}" {% if s == q.status %}selected{% endif %}>{{ s }}</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+        <button class="btn btn-outline btn-sm" type="submit">Update status</button>
+      </form>
+      {% else %}
+      <span class="badge badge-success">Converted</span>
+      {% endif %}
+    </div>
+    {% if q.display_status == 'Expired' %}
+    <div class="card-content">
+      <div class="alert alert-destructive">
+        {{ ic.icon('alert') }}
+        <div>
+          <div class="alert-title">This quotation has expired</div>
+          <div>The valid-until date ({{ q.valid_until|dmy }}) has passed. Extend the date by editing the quotation.</div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card mt-4">
+    <div class="card-header">
+      <div>
+        <div class="card-title">Line items</div>
+        <div class="card-description">{{ items|length }} line{{ '' if items|length == 1 else 's' }}</div>
+      </div>
+    </div>
+    <div class="card-content" style="padding-top:0">
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th class="col-num">#</th>
+              <th>Item code</th>
+              <th>Description</th>
+              <th class="num">Unit price</th>
+              <th class="num">Qty</th>
+              <th class="num">Extended</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for x in items %}
+            <tr>
+              <td class="col-num muted">{{ loop.index }}</td>
+              <td class="mono text-xs">{{ x.item_code or '—' }}</td>
+              <td>{{ x.description }}</td>
+              <td class="num">{{ x.unit_price|money }}</td>
+              <td class="num">{{ '%g'|format(x.qty or 0) }}</td>
+              <td class="num">{{ x.extended|money }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="5" class="num">Total value of supply</td>
+              <td class="num">{{ q.subtotal|money }}</td>
+            </tr>
+            <tr>
+              <td colspan="5" class="num">VAT</td>
+              <td class="num">{{ q.vat|money }}</td>
+            </tr>
+            <tr>
+              <td colspan="5" class="num">Total including VAT (LKR)</td>
+              <td class="num">{{ q.total|money }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div class="alert alert-info mt-4">
+        {{ ic.icon('check') }}
+        <div>
+          <div class="alert-title">Amount in words</div>
+          <div>{{ q.amount_words or '—' }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ============================ PRINT VIEW ============================= #}
+{# Mirrors the quotation PDF: header with contact band, meta, parties, items,
+   totals, words, payment, bank text and signatures, on A4.                #}
+<div class="print-only print-doc" aria-hidden="true">
+  <table class="doc-head">
+    <tr>
+      <td class="doc-logo">
+        <img src="{{ url_for('static', filename='img/cyrus_logo.png') }}" alt="">
+      </td>
+      <td class="doc-company">
+        <div class="doc-company-name">{{ doc.company_name }}</div>
+        <div class="doc-br">{{ doc.br_text }}</div>
+        <div class="doc-tax">QUOTATION</div>
+      </td>
+    </tr>
+  </table>
+
+  <table class="doc-meta">
+    <colgroup>
+      <col style="width:23%"><col style="width:28%"><col style="width:22%"><col style="width:27%">
+    </colgroup>
+    <tr>
+      <th>Date of Quotation:</th><td>{{ doc.inv_date }}</td>
+      <th>Quotation No.:</th><td class="strong">{{ q.quotation_no }}</td>
+    </tr>
+    <tr>
+      <th>Valid Until:</th><td>{{ doc.supply_date or '-' }}</td>
+      <th>Sales Person:</th><td>{{ q.salesperson or '-' }}</td>
+    </tr>
+  </table>
+
+  <table class="doc-party">
+    <tr><th>From</th><th>To</th></tr>
+    <tr>
+      <td>
+        {% if doc.company_tin %}<div><b>TIN#:</b> {{ doc.company_tin }}</div>{% endif %}
+        <div><b>{{ doc.company_name }}</b></div>
+        <div class="pre">{{ doc.company_address }}</div>
+        <div>{{ doc.company_phone }}</div>
+      </td>
+      <td>
+        <div><b>Purchaser's TIN:</b> {{ q.tin or '-' }}</div>
+        <div><b>{{ q.name or 'Walk-in / Not specified' }}</b></div>
+        <div class="pre">{{ q.address or '' }}</div>
+        {% if q.phone %}<div>Tel: {{ q.phone }}</div>{% endif %}
+        {% if q.delivery_address %}<div><b>Delivery Address:</b> {{ q.delivery_address }}</div>{% endif %}
+      </td>
+    </tr>
+    <tr>
+      <td class="small"><b>Reference:</b> {{ q.quotation_no }}</td>
+      <td class="small"><b>Customer PO:</b> {{ q.customer_po or '-' }}</td>
+    </tr>
+  </table>
+
+  <table class="doc-items">
+    <colgroup>
+      <col style="width:6%"><col style="width:14%"><col style="width:41%">
+      <col style="width:15%"><col style="width:9%"><col style="width:15%">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Item Code</th>
+        <th>Description</th>
+        <th class="r">Unit Price</th>
+        <th class="r">Qty</th>
+        <th class="r">Extended Price</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td>{{ it.item_code or '-' }}</td>
+        <td>{{ it.description or '' }}</td>
+        <td class="r">{{ it.unit_price|money }}</td>
+        <td class="r">{{ '%g'|format(it.qty or 0) }}</td>
+        <td class="r">{{ it.extended|money }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="4" class="r strong">Total Value of Supply</td>
+        <td colspan="2" class="r strong">{{ q.subtotal|money }}</td>
+      </tr>
+      <tr>
+        <td colspan="4" class="r strong">VAT ({{ doc.vat_rate }}%)</td>
+        <td colspan="2" class="r strong">{{ q.vat|money }}</td>
+      </tr>
+      <tr class="doc-grand">
+        <td colspan="4" class="r strong">Quotation Total (LKR)</td>
+        <td colspan="2" class="r strong">{{ q.total|money }}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="doc-notes">
+    <p><b>Total Amount in words:</b> {{ q.amount_words or '' }}</p>
+    <p><b>Mode of Payment:</b> {{ q.payment_mode or '-' }}</p>
+    {% if q.terms %}<p><b>Terms and Conditions:</b> Payment – {{ q.terms }}</p>{% endif %}
+    {% if doc.bank_text %}<p class="small pre">{{ doc.bank_text }}</p>{% endif %}
+  </div>
+
+  <table class="doc-sign">
+    <tr>
+      <td><span class="sig-line"></span>Prepared By</td>
+      <td><span class="sig-line"></span>Authorized Signature</td>
+      <td><span class="sig-line"></span>Customer Signature</td>
+      <td><span class="sig-line"></span>Date</td>
+    </tr>
+  </table>
+
+  <div class="doc-bottom-footer">
+    {% if doc.footer %}
+    <div class="doc-address-box">{{ doc.footer }}</div>
+    {% endif %}
+    <img class="doc-partner-logos" src="{{ url_for('static', filename='img/partner_logos.jpg') }}" alt="">
+  </div>
+</div>
+
+<script>
+function printQuotationPdf(id) {
+  var url = '/quotation/' + id + '/pdf?inline=1&_=' + Date.now();
+  var frame = document.getElementById('pdf-print-frame');
+  if (!frame) {
+    frame = document.createElement('iframe');
+    frame.id = 'pdf-print-frame';
+    frame.style.position = 'fixed';
+    frame.style.width = '0';
+    frame.style.height = '0';
+    frame.style.border = '0';
+    frame.style.visibility = 'hidden';
+    document.body.appendChild(frame);
+  }
+  frame.onload = function () {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch (e) {
+      window.open(url, '_blank');
+    }
+  };
+  frame.src = url;
+}
+</script>
+{% endblock %}

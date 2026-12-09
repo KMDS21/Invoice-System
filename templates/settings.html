@@ -70,6 +70,11 @@
             <input class="input" id="next_sequence" name="next_sequence" inputmode="numeric" value="{{ vals.next_sequence or '' }}" placeholder="e.g. 00852">
             <span class="hint">Numeric only. Increments automatically after each invoice.</span>
           </div>
+          <div class="field">
+            <label class="label" for="next_quotation_sequence">Next quotation sequence</label>
+            <input class="input" id="next_quotation_sequence" name="next_quotation_sequence" inputmode="numeric" value="{{ vals.next_quotation_sequence or '1' }}" placeholder="e.g. 1">
+            <span class="hint">Quotations use their own series, e.g. <span class="mono">DEC_CITL_Q00001</span>.</span>
+          </div>
           <div class="field span-2">
             <label class="label" for="footer">Invoice footer</label>
             <textarea class="textarea" id="footer" name="footer" rows="2">{{ vals.footer or '' }}</textarea>

@@ -101,6 +101,53 @@ CREATE TABLE IF NOT EXISTS invoice_items (
       ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS quotations (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    quotation_no VARCHAR(40) NOT NULL,
+    quotation_date DATE NOT NULL,
+    valid_until DATE NULL,
+    customer_id BIGINT UNSIGNED NULL,
+    salesperson VARCHAR(150) NULL,
+    customer_po VARCHAR(150) NULL,
+    delivery_address TEXT NULL,
+    payment_mode VARCHAR(50) NULL,
+    terms VARCHAR(255) NULL,
+    subtotal DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+    vat DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+    total DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+    amount_words TEXT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'Draft',
+    converted_invoice_id BIGINT UNSIGNED NULL,
+    created_by VARCHAR(100) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_quotations_quotation_no (quotation_no),
+    KEY idx_quotations_date (quotation_date),
+    KEY idx_quotations_customer (customer_id),
+    KEY idx_quotations_status (status),
+    CONSTRAINT fk_quotations_customer
+      FOREIGN KEY (customer_id) REFERENCES customers(id)
+      ON UPDATE CASCADE ON DELETE SET NULL,
+    CONSTRAINT fk_quotations_invoice
+      FOREIGN KEY (converted_invoice_id) REFERENCES invoices(id)
+      ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS quotation_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    quotation_id BIGINT UNSIGNED NOT NULL,
+    item_code VARCHAR(100) NULL,
+    description TEXT NOT NULL,
+    unit_price DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+    qty DECIMAL(18,4) NOT NULL DEFAULT 0.0000,
+    extended DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+    PRIMARY KEY (id),
+    KEY idx_quotation_items_quotation (quotation_id),
+    CONSTRAINT fk_quotation_items_quotation
+      FOREIGN KEY (quotation_id) REFERENCES quotations(id)
+      ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS logs (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     username VARCHAR(100) NULL,
@@ -124,6 +171,7 @@ INSERT INTO settings (setting_key, setting_value) VALUES
 ('vat_rate', '18'),
 ('company_code', 'CITL'),
 ('next_sequence', ''),
+('next_quotation_sequence', '1'),
 ('sequence_year', ''),
 ('sequence_month', ''),
 ('br_text', 'BR - PV 106116')

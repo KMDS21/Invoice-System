@@ -442,6 +442,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 .input-sm { min-height: 1.95rem; padding: 0.3rem 0.55rem; font-size: 0.8125rem; }
+.select-sm {
+  min-height: 1.95rem; padding: 0.3rem 1.9rem 0.3rem 0.55rem;
+  font-size: 0.8125rem; width: auto;
+}
+.inline { display: inline-block; }
 
 .search { position: relative; }
 .search .icon {
