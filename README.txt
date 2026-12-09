@@ -120,6 +120,11 @@ USER INTERFACE
   there is no Node.js build step and no internet access is required on the
   office host. Templates live in templates/ and assets in static/; app.py holds
   only the application logic and routes.
+- Settings → Document templates lets you pick a layout for invoices and a
+  separate one for quotations: Classic (light-blue tables) or Modern (solid navy
+  headers and an accent rule). The live preview can be switched between Invoice
+  and Quotation and always reflects the selected template. Word and Excel
+  exports keep the classic layout.
 - The invoice detail page has a print stylesheet: the sidebar, top bar, snow and
   screen-only actions are removed when printing.
 

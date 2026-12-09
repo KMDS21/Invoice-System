@@ -219,29 +219,64 @@ def _template_partner_logos():
         return None
     return None
 
+PDF_TEMPLATES = {
+    "classic": {
+        "label": "Classic",
+        "accent": "#174c9c", "dark": "#172d62", "soft": "#edf3ff",
+        "band": "#dbeafe", "info": "#e8f0fe", "border": "#c7d2e4",
+        "grid": "#e1e7f0", "total_bg": "#edf3ff",
+    },
+    "modern": {
+        "label": "Modern",
+        "accent": "#172d62", "dark": "#0f172a", "soft": "#eef2f7",
+        "band": "#172d62", "info": "#eef2f7", "border": "#94a3b8",
+        "grid": "#e2e8f0", "total_bg": "#e2e8f0",
+    },
+}
+
+def pdf_template_choices():
+    return [(k, v["label"]) for k, v in PDF_TEMPLATES.items()]
+
+def _pdf_palette(name):
+    return PDF_TEMPLATES.get(name) or PDF_TEMPLATES["classic"]
+
 def build_invoice_pdf(data, inv, items, *, doc_title="TAX INVOICE", date1_label="Date of Invoice:",
                       number_label="Tax Invoice No.:", date2_label="Date of Supply:", party_to_label="Bill To",
-                      party_ref_label="Quote Ref:", total_label="Total Amount Including VAT (LKR)"):
+                      party_ref_label="Quote Ref:", total_label="Total Amount Including VAT (LKR)",
+                      theme="classic"):
+    pal=_pdf_palette(theme)
+    modern=theme=="modern"
+    accent=colors.HexColor(pal["accent"]); dark=colors.HexColor(pal["dark"])
+    soft=colors.HexColor(pal["soft"]); band=colors.HexColor(pal["band"])
+    info=colors.HexColor(pal["info"]); border=colors.HexColor(pal["border"])
+    grid=colors.HexColor(pal["grid"]); total_bg=colors.HexColor(pal["total_bg"])
+    white=colors.white
+
     out=io.BytesIO()
     styles=getSampleStyleSheet()
     normal=ParagraphStyle("InvNormal",parent=styles["Normal"],fontName="Helvetica",fontSize=9,leading=12)
     small=ParagraphStyle("InvSmall",parent=styles["Normal"],fontName="Helvetica",fontSize=8,leading=10.5,textColor=colors.HexColor("#444444"))
     bold=ParagraphStyle("InvBold",parent=normal,fontName="Helvetica-Bold")
-    title_style=ParagraphStyle("InvTitle",parent=styles["Normal"],fontName="Helvetica-Bold",fontSize=15,leading=18,textColor=colors.HexColor("#172d62"))
+    title_style=ParagraphStyle("InvTitle",parent=styles["Normal"],fontName="Helvetica-Bold",fontSize=15,leading=18,textColor=dark)
     right_style=ParagraphStyle("InvRight",parent=normal,alignment=2)
     right_bold=ParagraphStyle("InvRightBold",parent=bold,alignment=2)
+    head_label=ParagraphStyle("InvHeadLabel",parent=bold,textColor=white)
+    doc_style=ParagraphStyle("InvDocTitle",parent=bold,fontSize=11,textColor=white,alignment=1)
 
     addr_tbl=None; addr_h=0
     if data["footer"]:
         addr_style=ParagraphStyle("InvAddr",parent=small,alignment=1,fontSize=8,leading=10.5,
                                   textColor=colors.HexColor("#17233b"))
         addr_tbl=Table([[Paragraph(data["footer"],addr_style)]],colWidths=[182*mm])
-        addr_tbl.setStyle(TableStyle([
-            ("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#e8f0fe")),
-            ("BOX",(0,0),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
+        addr_style_cmds=[
+            ("BACKGROUND",(0,0),(-1,-1),info),
+            ("BOX",(0,0),(-1,-1),0.6,border),
             ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
             ("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6),
-        ]))
+        ]
+        if modern:
+            addr_style_cmds.append(("LINEBEFORE",(0,0),(0,-1),2.4,accent))
+        addr_tbl.setStyle(TableStyle(addr_style_cmds))
         _,addr_h=addr_tbl.wrap(182*mm,40*mm)
 
     partner_stream=_template_partner_logos()
@@ -262,24 +297,44 @@ def build_invoice_pdf(data, inv, items, *, doc_title="TAX INVOICE", date1_label=
     header_right=[
         Paragraph(data["company_name"],title_style),
         Paragraph(data["br_text"],small),
-        Spacer(1,2*mm),
-        Paragraph("<b>%s</b>" % doc_title,ParagraphStyle("TaxTitle",parent=normal,fontName="Helvetica-Bold",fontSize=12,textColor=colors.HexColor("#174c9c"))),
     ]
-    hdr_tbl=Table([[logo_cell,header_right]],colWidths=[24*mm,158*mm])
-    hdr_tbl.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0)]))
-    story.extend([hdr_tbl,Spacer(1,4*mm)])
+    if modern:
+        hdr_tbl=Table([[logo_cell,header_right]],colWidths=[24*mm,158*mm])
+        hdr_tbl.setStyle(TableStyle([
+            ("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+            ("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0),
+            ("LINEBELOW",(0,0),(-1,-1),2.2,accent),
+            ("BOTTOMPADDING",(0,0),(-1,-1),6),
+        ]))
+        story.append(hdr_tbl)
+        doc_tag=Table([[Paragraph("<b>%s</b>" % doc_title,doc_style)]],colWidths=[62*mm],hAlign="RIGHT")
+        doc_tag.setStyle(TableStyle([
+            ("BACKGROUND",(0,0),(-1,-1),accent),
+            ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
+            ("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),
+        ]))
+        story.extend([doc_tag,Spacer(1,4*mm)])
+    else:
+        header_right.extend([
+            Spacer(1,2*mm),
+            Paragraph("<b>%s</b>" % doc_title,ParagraphStyle("TaxTitle",parent=normal,fontName="Helvetica-Bold",fontSize=12,textColor=accent)),
+        ])
+        hdr_tbl=Table([[logo_cell,header_right]],colWidths=[24*mm,158*mm])
+        hdr_tbl.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0)]))
+        story.extend([hdr_tbl,Spacer(1,4*mm)])
 
+    m_label=head_label if modern else normal
     meta_tbl=Table([
-        [Paragraph("<b>%s</b>" % date1_label,normal),Paragraph(data["inv_date"],normal),
-         Paragraph("<b>%s</b>" % number_label,normal),Paragraph(inv["invoice_no"],bold)],
-        [Paragraph("<b>%s</b>" % date2_label,normal),Paragraph(data["supply_date"],normal),
-         Paragraph("<b>Sales Person:</b>",normal),Paragraph(inv["salesperson"] or "-",normal)],
+        [Paragraph("<b>%s</b>" % date1_label,m_label),Paragraph(data["inv_date"],normal),
+         Paragraph("<b>%s</b>" % number_label,m_label),Paragraph(inv["invoice_no"],bold)],
+        [Paragraph("<b>%s</b>" % date2_label,m_label),Paragraph(data["supply_date"],normal),
+         Paragraph("<b>Sales Person:</b>",m_label),Paragraph(inv["salesperson"] or "-",normal)],
     ],colWidths=[32*mm,59*mm,34*mm,57*mm])
     meta_tbl.setStyle(TableStyle([
-        ("BOX",(0,0),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(0,0),(-1,-1),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(0,-1),colors.HexColor("#edf3ff")),
-        ("BACKGROUND",(2,0),(2,-1),colors.HexColor("#edf3ff")),
+        ("BOX",(0,0),(-1,-1),0.6,border),
+        ("INNERGRID",(0,0),(-1,-1),0.4,grid),
+        ("BACKGROUND",(0,0),(0,-1),band if modern else soft),
+        ("BACKGROUND",(2,0),(2,-1),band if modern else soft),
         ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
     ]))
     story.extend([meta_tbl,Spacer(1,4*mm)])
@@ -298,21 +353,25 @@ def build_invoice_pdf(data, inv, items, *, doc_title="TAX INVOICE", date1_label=
         f"<b>Delivery Address:</b> {inv['delivery_address']}" if inv["delivery_address"] else "",
     ] if x])
     party_tbl=Table([
-        [Paragraph("<b>From</b>",bold),Paragraph("<b>%s</b>" % party_to_label,bold)],
+        [Paragraph("<b>From</b>",head_label if modern else bold),Paragraph("<b>%s</b>" % party_to_label,head_label if modern else bold)],
         [Paragraph(seller_lines,normal),Paragraph(buyer_lines,normal)],
         [Paragraph(f"<b>{party_ref_label}</b> {inv['quote_ref'] or '-'}",small),Paragraph(f"<b>Customer PO:</b> {inv['customer_po'] or '-'}",small)],
     ],colWidths=[91*mm,91*mm])
     party_tbl.setStyle(TableStyle([
-        ("BOX",(0,0),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(0,0),(-1,-1),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#edf3ff")),
+        ("BOX",(0,0),(-1,-1),0.6,border),
+        ("INNERGRID",(0,0),(-1,-1),0.4,grid),
+        ("BACKGROUND",(0,0),(-1,0),band if modern else soft),
         ("VALIGN",(0,0),(-1,-1),"TOP"),
         ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
     ]))
     story.extend([party_tbl,Spacer(1,5*mm)])
 
-    rows=[[Paragraph("<b>#</b>",bold),Paragraph("<b>Item Code</b>",bold),Paragraph("<b>Description</b>",bold),
-           Paragraph("<b>Unit Price</b>",right_bold),Paragraph("<b>Qty</b>",right_bold),Paragraph("<b>Extended Price</b>",right_bold)]]
+    cell_head=head_label if modern else bold
+    right_head=ParagraphStyle("InvRightHead",parent=head_label,alignment=2)
+    rows=[[Paragraph("<b>#</b>",cell_head),Paragraph("<b>Item Code</b>",cell_head),Paragraph("<b>Description</b>",cell_head),
+           Paragraph("<b>Unit Price</b>",right_head if modern else right_bold),
+           Paragraph("<b>Qty</b>",right_head if modern else right_bold),
+           Paragraph("<b>Extended Price</b>",right_head if modern else right_bold)]]
     for idx,it in enumerate(items,start=1):
         rows.append([
             Paragraph(str(idx),normal),
@@ -329,16 +388,16 @@ def build_invoice_pdf(data, inv, items, *, doc_title="TAX INVOICE", date1_label=
     item_tbl=Table(rows,colWidths=[10*mm,24*mm,72*mm,26*mm,16*mm,34*mm],repeatRows=1)
     n_items=len(items)
     item_tbl.setStyle(TableStyle([
-        ("BOX",(0,0),(-1,n_items),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(0,0),(-1,n_items),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#dbeafe")),
-        ("TEXTCOLOR",(0,0),(-1,0),colors.HexColor("#172d62")),
+        ("BOX",(0,0),(-1,n_items),0.6,border),
+        ("INNERGRID",(0,0),(-1,n_items),0.4,grid),
+        ("BACKGROUND",(0,0),(-1,0),band),
+        ("TEXTCOLOR",(0,0),(-1,0),white if modern else dark),
         ("SPAN",(3,n_items+1),(4,n_items+1)),
         ("SPAN",(3,n_items+2),(4,n_items+2)),
         ("SPAN",(3,n_items+3),(4,n_items+3)),
-        ("BOX",(3,n_items+1),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(3,n_items+1),(-1,-1),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(3,n_items+3),(-1,n_items+3),colors.HexColor("#edf3ff")),
+        ("BOX",(3,n_items+1),(-1,-1),0.6,border),
+        ("INNERGRID",(3,n_items+1),(-1,-1),0.4,grid),
+        ("BACKGROUND",(3,n_items+3),(-1,n_items+3),total_bg),
         ("VALIGN",(0,0),(-1,-1),"TOP"),
         ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
     ]))
@@ -378,7 +437,7 @@ def build_invoice_pdf(data, inv, items, *, doc_title="TAX INVOICE", date1_label=
 def export_pdf(iid):
     data=get_invoice_export_data(iid)
     if not data: return None, None
-    return build_invoice_pdf(data, data["inv"], data["items"]), data["inv"]["invoice_no"]
+    return build_invoice_pdf(data, data["inv"], data["items"], theme=setting("invoice_template")), data["inv"]["invoice_no"]
 
 def _set_cell_bg(cell,hex_color):
     shading=OxmlElement("w:shd")
@@ -885,7 +944,8 @@ def quotation_pdf(qid):
     b=build_invoice_pdf(data,data["q"],data["items"],doc_title="QUOTATION",
                         date1_label="Quotation Date:",number_label="Quotation No.:",
                         date2_label="Valid Until:",party_to_label="To",
-                        party_ref_label="Reference:",total_label="Quotation Total (LKR)")
+                        party_ref_label="Reference:",total_label="Quotation Total (LKR)",
+                        theme=setting("quotation_template"))
     inline=request.args.get("inline")=="1"
     log("QUOTATION_PRINT_PDF" if inline else "QUOTATION_EXPORT_PDF",data["q"]["quotation_no"])
     return send_file(b,as_attachment=not inline,download_name=data["q"]["quotation_no"]+".pdf",mimetype="application/pdf")
@@ -938,7 +998,7 @@ def delete_quotation(qid):
     flash("Quotation %s deleted." % q["quotation_no"])
     return redirect("/quotations")
 
-SETTING_KEYS=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text"]
+SETTING_KEYS=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text","invoice_template","quotation_template"]
 
 def settings_from_form(form):
     """Current form values, falling back to stored settings for missing keys."""
@@ -989,13 +1049,30 @@ def preview_invoice_data(vals):
         "footer":vals.get("footer") or "",
     }
 
+def _preview_quotation_number(vals):
+    seq="".join(ch for ch in (vals.get("next_quotation_sequence") or "") if ch.isdigit())
+    seq=int(seq) if seq else 1
+    code=(vals.get("company_code") or "CITL").strip() or "CITL"
+    return "%s_%s_Q%05d" % (date.today().strftime("%y%b").upper(),code,seq)
+
 @app.route("/settings/preview.pdf",methods=["POST"])
 @login_required
 def settings_preview_pdf():
     vals=settings_from_form(request.form)
     data=preview_invoice_data(vals)
-    pdf=build_invoice_pdf(data,data["inv"],data["items"])
-    resp=send_file(pdf,mimetype="application/pdf",download_name="invoice-preview.pdf")
+    if request.form.get("preview_doc")=="quotation":
+        data["inv"]["invoice_no"]=_preview_quotation_number(vals)
+        pdf=build_invoice_pdf(data,data["inv"],data["items"],doc_title="QUOTATION",
+                              date1_label="Quotation Date:",number_label="Quotation No.:",
+                              date2_label="Valid Until:",party_to_label="To",
+                              party_ref_label="Reference:",total_label="Quotation Total (LKR)",
+                              theme=vals.get("quotation_template") or "classic")
+        download_name="quotation-preview.pdf"
+    else:
+        pdf=build_invoice_pdf(data,data["inv"],data["items"],
+                              theme=vals.get("invoice_template") or "classic")
+        download_name="invoice-preview.pdf"
+    resp=send_file(pdf,mimetype="application/pdf",download_name=download_name)
     resp.headers["Cache-Control"]="no-store, max-age=0"
     return resp
 
@@ -1003,13 +1080,13 @@ def settings_preview_pdf():
 @login_required
 def settings():
     if request.method=="POST":
-        keys=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text"]
+        keys=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text","invoice_template","quotation_template"]
         c=db()
         for k in keys:c.execute("INSERT INTO settings(setting_key,setting_value) VALUES(%s,%s) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",(k,request.form.get(k,"")))
         c.commit(); c.close(); log("SETTINGS_UPDATE","Company/invoice settings updated"); flash("Settings saved.")
         return redirect("/settings")
-    vals={k:setting(k) for k in ["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text"]}
-    return render_template("settings.html", active="settings", vals=vals)
+    vals={k:setting(k) for k in SETTING_KEYS}
+    return render_template("settings.html", active="settings", vals=vals, doc_templates=pdf_template_choices())
 
 @app.route("/logs")
 @login_required

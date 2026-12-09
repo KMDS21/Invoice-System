@@ -8,6 +8,9 @@
   var status = document.querySelector("[data-preview-status]");
   var openLink = document.querySelector("[data-preview-open]");
   var pulse = document.querySelector("[data-preview-pulse]");
+  var previewTitle = document.querySelector("[data-preview-title]");
+  var docInput = document.querySelector("[data-preview-doc-input]");
+  var docButtons = Array.prototype.slice.call(document.querySelectorAll("[data-preview-doc]"));
   if (!form || !frame) return;
 
   var DEBOUNCE_MS = 400;
@@ -72,6 +75,20 @@
 
   form.addEventListener("input", schedule);
   form.addEventListener("change", schedule);
+
+  docButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var doc = btn.getAttribute("data-preview-doc") || "invoice";
+      if (docInput) docInput.value = doc;
+      docButtons.forEach(function (other) {
+        var active = other === btn;
+        other.classList.toggle("is-active", active);
+        other.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      if (previewTitle) previewTitle.textContent = (doc === "quotation" ? "Quotation" : "Invoice") + " preview";
+      render();
+    });
+  });
 
   // Initial render from the saved values already on the form.
   render();

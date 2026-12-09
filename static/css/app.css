@@ -742,6 +742,24 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .settings-preview-title { font-size: 0.8125rem; font-weight: 600; }
 .settings-preview-sub { font-size: 0.6875rem; color: hsl(var(--muted-foreground)); }
 
+.preview-switch { margin-right: 0 !important; display: flex; gap: 0.35rem; flex: none; }
+.preview-switch .btn { padding: 0.3rem 0.6rem; font-size: 0.75rem; }
+.preview-switch .btn.is-active {
+  background: hsl(var(--primary)); border-color: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.template-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.template-legend-item { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; color: hsl(var(--muted-foreground)); }
+.template-legend-item b { color: hsl(var(--foreground)); font-weight: 600; }
+.template-swatch {
+  width: 1.5rem; height: 1rem; flex: none;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid hsl(var(--border));
+}
+.template-swatch-classic { background: linear-gradient(180deg, #dbeafe 0 40%, #edf3ff 40% 100%); }
+.template-swatch-modern { background: linear-gradient(180deg, #172d62 0 40%, #e2e8f0 40% 100%); }
+
 .settings-preview-frame {
   position: relative;
   aspect-ratio: 210 / 297;

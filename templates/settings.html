@@ -13,6 +13,7 @@
 
 <div class="settings-layout">
   <form method="post" class="settings-form" data-preview-form autocomplete="off">
+    <input type="hidden" name="preview_doc" value="invoice" data-preview-doc-input>
     <div class="card">
       <div class="card-header">
         <div>
@@ -96,6 +97,42 @@
     <div class="card mt-4">
       <div class="card-header">
         <div>
+          <div class="card-title">Document templates</div>
+          <div class="card-description">Choose a layout for invoices and a separate one for quotations.</div>
+        </div>
+      </div>
+      <div class="card-content">
+        <div class="form-grid">
+          <div class="field">
+            <label class="label" for="invoice_template">Invoice template</label>
+            <select class="select" id="invoice_template" name="invoice_template">
+              {% for key, label in doc_templates %}
+              <option value="{{ key }}" {% if (vals.invoice_template or 'classic') == key %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            <span class="hint">Used for invoice PDF downloads and Print.</span>
+          </div>
+          <div class="field">
+            <label class="label" for="quotation_template">Quotation template</label>
+            <select class="select" id="quotation_template" name="quotation_template">
+              {% for key, label in doc_templates %}
+              <option value="{{ key }}" {% if (vals.quotation_template or 'classic') == key %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            <span class="hint">Used for quotation PDF downloads and Print.</span>
+          </div>
+        </div>
+        <div class="template-legend mt-3">
+          <span class="template-legend-item"><span class="template-swatch template-swatch-classic" aria-hidden="true"></span><span><b>Classic</b> — light-blue tables, logo left.</span></span>
+          <span class="template-legend-item"><span class="template-swatch template-swatch-modern" aria-hidden="true"></span><span><b>Modern</b> — solid navy headers, accent rule.</span></span>
+        </div>
+        <p class="hint mt-2">The preview on the right updates live with the selected template. Word and Excel exports keep the classic layout.</p>
+      </div>
+    </div>
+
+    <div class="card mt-4">
+      <div class="card-header">
+        <div>
           <div class="card-title">Banking instructions</div>
           <div class="card-description">Printed in the payment block of the invoice.</div>
         </div>
@@ -116,8 +153,12 @@
   <aside class="settings-preview no-print" aria-label="Invoice PDF preview">
     <div class="settings-preview-head">
       <div>
-        <div class="settings-preview-title">Invoice preview</div>
+        <div class="settings-preview-title" data-preview-title>Invoice preview</div>
         <div class="settings-preview-sub">Live A4 PDF · updates as you type</div>
+      </div>
+      <div class="preview-switch" role="group" aria-label="Preview document type">
+        <button type="button" class="btn btn-outline btn-sm is-active" data-preview-doc="invoice" aria-pressed="true">Invoice</button>
+        <button type="button" class="btn btn-outline btn-sm" data-preview-doc="quotation" aria-pressed="false">Quotation</button>
       </div>
       <a class="btn btn-outline btn-sm" data-preview-open href="#" target="_blank" rel="noopener">
         {{ ic.icon('file-text') }} Open
