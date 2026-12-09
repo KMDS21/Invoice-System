@@ -46,7 +46,9 @@
   </div>
 
   <div class="sidebar-foot">
-    <span class="mono text-xs">{{ config.get('APP_VERSION', 'v1.0') }}</span><br>
-    Cyrus Information Technologies (Pvt) Ltd
+    <a class="sidebar-signout" href="/logout">
+      {{ ic.icon('log-out') }}<span>Sign out</span>
+    </a>
+    <div class="sidebar-meta" title="v1.0 · Cyrus Information Technologies (Pvt) Ltd">v1.0 · Cyrus Information Technologies (Pvt) Ltd</div>
   </div>
 </aside>

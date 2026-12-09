@@ -236,10 +236,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav-link.active .nav-badge { background: hsl(var(--primary-foreground) / 0.18); color: inherit; }
 
 .sidebar-foot {
-  margin-top: auto; padding: 0.75rem 1rem;
+  margin-top: auto; padding: 0.6rem 0.6rem 0.7rem;
   border-top: 1px solid hsl(var(--sidebar-border));
-  font-size: 0.6875rem; color: hsl(var(--muted-foreground));
-  line-height: 1.45;
+  display: flex; flex-direction: column; gap: 0.35rem;
+}
+
+.sidebar-signout {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.5rem 0.6rem; border-radius: calc(var(--radius) - 2px);
+  font-size: 0.8125rem; font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  transition: background 0.15s, color 0.15s;
+}
+.sidebar-signout .icon { width: 1rem; height: 1rem; opacity: 0.7; }
+.sidebar-signout:hover { background: hsl(var(--sidebar-accent)); color: hsl(var(--destructive)); }
+.sidebar-signout:hover .icon { opacity: 1; }
+
+.sidebar-meta {
+  padding: 0 0.6rem;
+  font-size: 0.625rem; line-height: 1.3;
+  color: hsl(var(--muted-foreground) / 0.85);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
 .main {
