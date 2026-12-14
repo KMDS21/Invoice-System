@@ -1,0 +1,145 @@
+{% extends 'app.html' %}
+{% import 'components/_icons.html' as ic %}
+{% from 'components/_badges.html' import status_badge %}
+{% block title %}Quotations · Cyrus Invoice{% endblock %}
+{% block page_title %}Quotations{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Quotations</h1>
+    <p class="page-sub">Every quotation issued, newest first. Expand a row to see its products.</p>
+  </div>
+  <a class="btn btn-default" href="/quotation/new">{{ ic.icon('plus') }} New quotation</a>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <div class="card-title">All quotations</div>
+      <div class="card-description">{{ rows|length }} record{{ '' if rows|length == 1 else 's' }}</div>
+    </div>
+    <div class="search" style="max-width:18rem">
+      {{ ic.icon('search') }}
+      <input class="input" type="search" placeholder="Search quotation or product…" data-filter="#quotations-table" aria-label="Search quotations and products">
+    </div>
+  </div>
+  <div class="card-content" style="padding-top:0">
+    <div class="table-wrap">
+      <table class="table" id="quotations-table">
+        <thead>
+          <tr>
+            <th class="col-expand" aria-label="Expand"></th>
+            <th>Quotation number</th>
+            <th>Date</th>
+            <th>Valid until</th>
+            <th>Products</th>
+            <th class="num">Total (LKR)</th>
+            <th>Status</th>
+            <th class="actions"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for x in rows %}
+          {% set its = items_by_quotation.get(x.id, []) %}
+          <tr data-search="{{ x.quotation_no }} {{ x.quotation_date }} {{ x.status }} {% for it in its %}{{ it.item_code or '' }} {{ it.description or '' }} {% endfor %}">
+            <td class="col-expand">
+              {% if its %}
+              <button class="btn btn-ghost btn-icon btn-sm expand-btn" type="button"
+                      data-expand="#qitems-{{ x.id }}" aria-expanded="false"
+                      aria-controls="qitems-{{ x.id }}" aria-label="Show products for {{ x.quotation_no }}">
+                {{ ic.icon('chevron-right') }}
+              </button>
+              {% endif %}
+            </td>
+            <td class="mono">{{ x.quotation_no }}</td>
+            <td class="nowrap">{{ x.quotation_date|dmy }}</td>
+            <td class="nowrap">{{ x.valid_until|dmy if x.valid_until else '—' }}</td>
+            <td>
+              {% if its %}
+                <span class="badge badge-secondary">{{ its|length }} item{{ '' if its|length == 1 else 's' }}</span>
+                <div class="text-xs muted mt-1">{{ its[0].description }}{% if its|length > 1 %} +{{ its|length - 1 }} more{% endif %}</div>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td class="num">{{ x.total|money }}</td>
+            <td>
+              <div class="row wrap" style="gap:0.4rem">
+                {{ status_badge(x.display_status) }}
+                {% if not x.converted_invoice_id %}
+                <form method="post" action="/quotation/{{ x.id }}/status">
+                  <select class="select select-sm" name="status" onchange="this.form.submit()"
+                          aria-label="Change status for {{ x.quotation_no }}">
+                    {% for s in statuses %}
+                    {% if s != 'Converted' %}
+                    <option value="{{ s }}" {% if s == x.status %}selected{% endif %}>{{ s }}</option>
+                    {% endif %}
+                    {% endfor %}
+                  </select>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+            <td class="actions">
+              <a class="btn btn-ghost btn-sm" href="/quotation/{{ x.id }}">Open</a>
+              <a class="btn btn-ghost btn-sm" href="/quotation/{{ x.id }}/edit">{{ ic.icon('pencil') }} Edit</a>
+              {% if x.converted_invoice_id %}
+              <a class="btn btn-ghost btn-sm" href="/invoice/{{ x.converted_invoice_id }}">{{ ic.icon('receipt') }} Invoice</a>
+              {% endif %}
+              <form method="post" action="/quotation/{{ x.id }}/delete" class="inline">
+                <button class="btn btn-ghost btn-sm btn-danger-ghost" type="submit"
+                        data-confirm="Delete quotation {{ x.quotation_no }}?{% if x.converted_invoice_id %} The invoice it was converted to will not be deleted.{% else %} This cannot be undone.{% endif %}">
+                  {{ ic.icon('trash') }} Delete
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% if its %}
+          <tr class="detail-row" id="qitems-{{ x.id }}" data-detail hidden>
+            <td colspan="8">
+              <div class="detail-panel">
+                <table class="table mini">
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Description</th>
+                      <th class="num">Unit price</th>
+                      <th class="num">Qty</th>
+                      <th class="num">Extended</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for it in its %}
+                    <tr>
+                      <td class="mono text-xs">{{ it.item_code or '—' }}</td>
+                      <td>{{ it.description }}</td>
+                      <td class="num">{{ it.unit_price|money }}</td>
+                      <td class="num">{{ '%g'|format(it.qty or 0) }}</td>
+                      <td class="num">{{ it.extended|money }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+          <tr data-filter-empty style="display:none">
+            <td colspan="8" class="table-empty">No quotations match your search.</td>
+          </tr>
+        </tbody>
+      </table>
+      {% if not rows %}
+      <div class="empty">
+        {{ ic.icon('inbox') }}
+        <div class="font-medium">No quotations yet</div>
+        <p class="muted text-sm">Create a quotation, then convert it to an invoice when the customer accepts.</p>
+        <a class="btn btn-default btn-sm mt-2" href="/quotation/new">{{ ic.icon('plus') }} New quotation</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

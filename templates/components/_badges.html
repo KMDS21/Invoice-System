@@ -1,4 +1,4 @@
 {% macro status_badge(status) -%}
   {%- set s = (status or 'Issued')|lower -%}
-  <span class="badge {{ 'badge-success' if s in ['issued', 'paid'] else 'badge-warning' if s in ['draft', 'pending'] else 'badge-destructive' if s in ['cancelled', 'void', 'overdue'] else 'badge-secondary' }}">{{ status or 'Issued' }}</span>
+  <span class="badge {{ 'badge-success' if s in ['issued', 'paid', 'accepted', 'converted'] else 'badge-warning' if s in ['draft', 'pending', 'sent'] else 'badge-destructive' if s in ['cancelled', 'void', 'overdue', 'rejected', 'expired'] else 'badge-secondary' }}">{{ status or 'Issued' }}</span>
 {%- endmacro %}

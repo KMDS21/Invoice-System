@@ -1,7 +1,10 @@
 
-import os, sqlite3, io
-from datetime import date, datetime
+import os, io, zipfile
+from PIL import Image as PILImage
+from datetime import date, datetime, timedelta
 from functools import wraps
+import pymysql
+from pymysql.cursors import DictCursor
 from flask import Flask, request, redirect, url_for, session, flash, send_file, render_template
 from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import load_workbook
@@ -16,49 +19,87 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
 
 APP_DIR=os.path.dirname(os.path.abspath(__file__))
-DB=os.path.join(APP_DIR,"cyrus_invoice.db")
+DB_HOST=os.environ.get("CITL_DB_HOST","127.0.0.1")
+DB_PORT=int(os.environ.get("CITL_DB_PORT","3306"))
+DB_USER=os.environ.get("CITL_DB_USER","root")
+DB_PASSWORD=os.environ.get("CITL_DB_PASSWORD","")
+DB_NAME=os.environ.get("CITL_DB_NAME","cyrus_invoice")
+SQL_FILE=os.path.join(APP_DIR,"cyrus_invoice_mysql.sql")
 TEMPLATE=os.path.join(APP_DIR,"invoice_template.xlsx")
 LOGO=os.path.join(APP_DIR,"cyrus_logo.png")
 app=Flask(__name__)
 app.secret_key=os.environ.get("CITL_SECRET_KEY","CHANGE-THIS-SECRET-KEY-BEFORE-USE")
 
+class DBConnection:
+    """Small adapter so routes can keep using conn.execute(...).fetchone()."""
+    def __init__(self):
+        self.conn=pymysql.connect(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,
+                                  database=DB_NAME,charset="utf8mb4",cursorclass=DictCursor)
+        self.cur=self.conn.cursor()
+    def execute(self,sql,params=None):
+        self.cur.execute(sql,params)
+        return self.cur
+    def commit(self): self.conn.commit()
+    def rollback(self): self.conn.rollback()
+    def close(self):
+        try: self.cur.close()
+        finally: self.conn.close()
+
 def db():
-    c=sqlite3.connect(DB); c.row_factory=sqlite3.Row
-    return c
+    return DBConnection()
+
+def _sql_statements(text):
+    """Split the schema file into single statements, dropping -- comments."""
+    body="\n".join(line for line in text.splitlines() if not line.strip().startswith("--"))
+    for chunk in body.split(";"):
+        stmt=chunk.strip()
+        if stmt:
+            yield stmt
 
 def init_db():
+    # The database itself must exist before a connection can select it.
+    root=pymysql.connect(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,charset="utf8mb4")
+    try:
+        with root.cursor() as cur:
+            cur.execute("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" % DB_NAME.replace("`","``"))
+        root.commit()
+    finally:
+        root.close()
+
+    if not os.path.exists(SQL_FILE):
+        raise RuntimeError("Schema file not found: %s" % SQL_FILE)
+    with open(SQL_FILE,encoding="utf-8") as fh:
+        statements=list(_sql_statements(fh.read()))
+
     c=db()
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT, role TEXT DEFAULT 'user');
-    CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY, tin TEXT, name TEXT NOT NULL, address TEXT, phone TEXT);
-    CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, code TEXT, description TEXT NOT NULL, price REAL NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY, invoice_no TEXT UNIQUE, invoice_date TEXT, supply_date TEXT, customer_id INTEGER, salesperson TEXT, quote_ref TEXT, customer_po TEXT, delivery_address TEXT, payment_mode TEXT, terms TEXT, subtotal REAL, vat REAL, total REAL, amount_words TEXT, status TEXT DEFAULT 'Issued', created_by TEXT, created_at TEXT);
-    CREATE TABLE IF NOT EXISTS invoice_items(id INTEGER PRIMARY KEY, invoice_id INTEGER, item_code TEXT, description TEXT, unit_price REAL, qty REAL, extended REAL);
-    CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
-    CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, username TEXT, action TEXT, detail TEXT, created_at TEXT);
-    """)
-    if not c.execute("SELECT id FROM users LIMIT 1").fetchone():
-        c.execute("INSERT INTO users(username,password,role) VALUES(?,?,?)",
-                  ("admin",generate_password_hash(os.environ.get("CITL_ADMIN_PASSWORD","ChangeMe123!")),"admin"))
-    defaults={"company_tin":"102436385","company_name":"Cyrus Information Technologies (Pvt) Ltd",
-    "company_address":"No 30, Dharmarama Road,\\nColombo - 06\\nSri Lanka",
-    "company_phone":"(+94) 11 227 8921","footer":"No 30, Dharmarama Road, Colombo-6, Sri Lanka. 00600, Sri Lanka. Tel: (94) 011 22 78 921 Email: sales@cyrusit.lk",
-    "bank_text":"Payment should be made by cheque or fund transfer. Cheque to be drawn in favour of “\\nPayment - “Cyrus Information Technologies (Pvt) Ltd” / Sampath Bank PLC / Battaramulla Branch / AC# 106114025425 / AC # 006110011383",
-    "vat_rate":"18","company_code":"CITL","next_sequence":"","sequence_year":"","sequence_month":"",
-    "br_text":"BR - PV 106116"}
-    for k,v in defaults.items(): c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",(k,v))
-    c.commit(); c.close()
+    try:
+        for stmt in statements:
+            head=stmt.lstrip().upper()
+            if head.startswith("CREATE DATABASE") or head.startswith("USE "):
+                continue
+            c.execute(stmt)
+        if not c.execute("SELECT id FROM users LIMIT 1").fetchone():
+            c.execute("INSERT INTO users(username,password,role) VALUES(%s,%s,%s)",
+                      ("admin",generate_password_hash(os.environ.get("CITL_ADMIN_PASSWORD","ChangeMe123!")),"admin"))
+        c.commit()
+    finally:
+        c.close()
 
 def setting(k):
-    c=db(); r=c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone(); c.close()
-    return r["value"] if r else ""
+    c=db()
+    try:
+        r=c.execute("SELECT setting_value AS v FROM settings WHERE setting_key=%s",(k,)).fetchone()
+    finally:
+        c.close()
+    return r["v"] if r and r["v"] is not None else ""
 
 def log(action,detail):
-    c=db(); c.execute("INSERT INTO logs(username,action,detail,created_at) VALUES(?,?,?,?)",
-        (session.get("username","system"),action,detail,datetime.now().isoformat(timespec="seconds"))); c.commit(); c.close()
+    c=db(); c.execute("INSERT INTO logs(username,action,detail,created_at) VALUES(%s,%s,%s,%s)",
+        (session.get("username","system"),action,detail,datetime.now().strftime("%Y-%m-%d %H:%M:%S"))); c.commit(); c.close()
 
 def login_required(f):
     @wraps(f)
@@ -91,10 +132,19 @@ def make_invoice_no(inv_date,seq):
     d=datetime.strptime(inv_date,"%Y-%m-%d")
     return f"{d.strftime('%y%b').upper()}_{setting('company_code')}_{seq:05d}"
 
+def make_quotation_no(q_date,seq):
+    d=datetime.strptime(q_date,"%Y-%m-%d")
+    return f"{d.strftime('%y%b').upper()}_{setting('company_code')}_Q{seq:05d}"
+
 def _fmt_date(val):
     if not val: return ""
-    try: return datetime.strptime(val,"%Y-%m-%d").strftime("%d/%m/%Y")
-    except ValueError: return val
+    if isinstance(val,(datetime,date)): return val.strftime("%d/%m/%Y")
+    try: return datetime.strptime(str(val),"%Y-%m-%d").strftime("%d/%m/%Y")
+    except ValueError: return str(val)
+
+def _as_date(val):
+    if isinstance(val,(datetime,date)): return val
+    return datetime.strptime(str(val),"%Y-%m-%d")
 
 def _fmt_num(val):
     return f"{float(val or 0):,.2f}"
@@ -102,8 +152,8 @@ def _fmt_num(val):
 def get_invoice_export_data(iid):
     c=db()
     inv=c.execute("""SELECT i.*,cu.tin,cu.name,cu.address,cu.phone FROM invoices i
-        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=?""",(iid,)).fetchone()
-    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id",(iid,)).fetchall()
+        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=%s""",(iid,)).fetchone()
+    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=%s ORDER BY id",(iid,)).fetchall()
     c.close()
     if not inv: return None
     return {
@@ -121,43 +171,170 @@ def get_invoice_export_data(iid):
         "footer": setting("footer"),
     }
 
-def export_pdf(iid):
-    data=get_invoice_export_data(iid)
-    if not data: return None, None
-    inv, items = data["inv"], data["items"]
+def get_quotation_export_data(qid):
+    c=db()
+    q=c.execute("""SELECT q.*,cu.tin,cu.name,cu.address,cu.phone FROM quotations q
+        LEFT JOIN customers cu ON cu.id=q.customer_id WHERE q.id=%s""",(qid,)).fetchone()
+    items=c.execute("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY id",(qid,)).fetchall()
+    c.close()
+    if not q: return None
+    # Reuse the invoice PDF builder: it only needs an "invoice_no" and "quote_ref".
+    q["invoice_no"]=q["quotation_no"]
+    q["quote_ref"]=None
+    return {
+        "q": q,
+        "items": items,
+        "inv_date": _fmt_date(q["quotation_date"]),
+        "supply_date": _fmt_date(q["valid_until"]),
+        "company_name": setting("company_name") or "Cyrus Information Technologies (Pvt) Ltd",
+        "company_tin": setting("company_tin"),
+        "company_address": setting("company_address").replace("\\n","\n"),
+        "company_phone": setting("company_phone"),
+        "br_text": setting("br_text"),
+        "vat_rate": setting("vat_rate") or "18",
+        "bank_text": setting("bank_text").replace("\\n","\n"),
+        "footer": setting("footer"),
+    }
+
+QUOTATION_STATUSES=["Draft","Sent","Accepted","Rejected","Converted"]
+
+def _quotation_display_status(q):
+    status=q.get("status") or "Draft"
+    if status in ("Draft","Sent") and q.get("valid_until"):
+        try:
+            val=_as_date(q["valid_until"])
+            if isinstance(val,datetime): val=val.date()
+            if val < date.today(): return "Expired"
+        except Exception:
+            pass
+    return status
+
+def _template_partner_logos():
+    if not os.path.exists(TEMPLATE): return None
+    try:
+        with zipfile.ZipFile(TEMPLATE) as zf:
+            if "xl/media/image2.JPG" in zf.namelist():
+                return io.BytesIO(zf.read("xl/media/image2.JPG"))
+    except Exception:
+        return None
+    return None
+
+PDF_TEMPLATES = {
+    "classic": {
+        "label": "Classic",
+        "accent": "#174c9c", "dark": "#172d62", "soft": "#edf3ff",
+        "band": "#dbeafe", "info": "#e8f0fe", "border": "#c7d2e4",
+        "grid": "#e1e7f0", "total_bg": "#edf3ff",
+    },
+    "modern": {
+        "label": "Modern",
+        "accent": "#172d62", "dark": "#0f172a", "soft": "#eef2f7",
+        "band": "#172d62", "info": "#eef2f7", "border": "#94a3b8",
+        "grid": "#e2e8f0", "total_bg": "#e2e8f0",
+    },
+}
+
+def pdf_template_choices():
+    return [(k, v["label"]) for k, v in PDF_TEMPLATES.items()]
+
+def _pdf_palette(name):
+    return PDF_TEMPLATES.get(name) or PDF_TEMPLATES["classic"]
+
+def build_invoice_pdf(data, inv, items, *, doc_title="TAX INVOICE", date1_label="Date of Invoice:",
+                      number_label="Tax Invoice No.:", date2_label="Date of Supply:", party_to_label="Bill To",
+                      party_ref_label="Quote Ref:", total_label="Total Amount Including VAT (LKR)",
+                      theme="classic"):
+    pal=_pdf_palette(theme)
+    modern=theme=="modern"
+    accent=colors.HexColor(pal["accent"]); dark=colors.HexColor(pal["dark"])
+    soft=colors.HexColor(pal["soft"]); band=colors.HexColor(pal["band"])
+    info=colors.HexColor(pal["info"]); border=colors.HexColor(pal["border"])
+    grid=colors.HexColor(pal["grid"]); total_bg=colors.HexColor(pal["total_bg"])
+    white=colors.white
+
     out=io.BytesIO()
-    doc=SimpleDocTemplate(out,pagesize=A4,leftMargin=14*mm,rightMargin=14*mm,topMargin=12*mm,bottomMargin=12*mm)
     styles=getSampleStyleSheet()
     normal=ParagraphStyle("InvNormal",parent=styles["Normal"],fontName="Helvetica",fontSize=9,leading=12)
     small=ParagraphStyle("InvSmall",parent=styles["Normal"],fontName="Helvetica",fontSize=8,leading=10.5,textColor=colors.HexColor("#444444"))
     bold=ParagraphStyle("InvBold",parent=normal,fontName="Helvetica-Bold")
-    title_style=ParagraphStyle("InvTitle",parent=styles["Normal"],fontName="Helvetica-Bold",fontSize=15,leading=18,textColor=colors.HexColor("#172d62"))
+    title_style=ParagraphStyle("InvTitle",parent=styles["Normal"],fontName="Helvetica-Bold",fontSize=15,leading=18,textColor=dark)
     right_style=ParagraphStyle("InvRight",parent=normal,alignment=2)
     right_bold=ParagraphStyle("InvRightBold",parent=bold,alignment=2)
+    head_label=ParagraphStyle("InvHeadLabel",parent=bold,textColor=white)
+    doc_style=ParagraphStyle("InvDocTitle",parent=bold,fontSize=11,textColor=white,alignment=1)
+
+    addr_tbl=None; addr_h=0
+    if data["footer"]:
+        addr_style=ParagraphStyle("InvAddr",parent=small,alignment=1,fontSize=8,leading=10.5,
+                                  textColor=colors.HexColor("#17233b"))
+        addr_tbl=Table([[Paragraph(data["footer"],addr_style)]],colWidths=[182*mm])
+        addr_style_cmds=[
+            ("BACKGROUND",(0,0),(-1,-1),info),
+            ("BOX",(0,0),(-1,-1),0.6,border),
+            ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
+            ("LEFTPADDING",(0,0),(-1,-1),6),("RIGHTPADDING",(0,0),(-1,-1),6),
+        ]
+        if modern:
+            addr_style_cmds.append(("LINEBEFORE",(0,0),(0,-1),2.4,accent))
+        addr_tbl.setStyle(TableStyle(addr_style_cmds))
+        _,addr_h=addr_tbl.wrap(182*mm,40*mm)
+
+    partner_stream=_template_partner_logos()
+    banner_w=182*mm; banner_h=0; partner_reader=None
+    if partner_stream:
+        with PILImage.open(partner_stream) as pim:
+            pw,ph=pim.size
+        partner_stream.seek(0)
+        banner_h=banner_w*(ph/pw) if pw else 19*mm
+        partner_reader=ImageReader(partner_stream)
+
+    bottom_edge=8*mm
+    reserved_bottom=bottom_edge+banner_h+(addr_h+2*mm if addr_tbl else 0)+(2*mm if banner_h and addr_tbl else 0)+4*mm
+    doc=SimpleDocTemplate(out,pagesize=A4,leftMargin=14*mm,rightMargin=14*mm,topMargin=12*mm,bottomMargin=max(12*mm,reserved_bottom))
 
     story=[]
     logo_cell=RLImage(LOGO,width=20*mm,height=20*mm) if os.path.exists(LOGO) else ""
     header_right=[
         Paragraph(data["company_name"],title_style),
         Paragraph(data["br_text"],small),
-        Spacer(1,2*mm),
-        Paragraph("<b>TAX INVOICE</b>",ParagraphStyle("TaxTitle",parent=normal,fontName="Helvetica-Bold",fontSize=12,textColor=colors.HexColor("#174c9c"))),
     ]
-    hdr_tbl=Table([[logo_cell,header_right]],colWidths=[24*mm,158*mm])
-    hdr_tbl.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0)]))
-    story.extend([hdr_tbl,Spacer(1,4*mm)])
+    if modern:
+        hdr_tbl=Table([[logo_cell,header_right]],colWidths=[24*mm,158*mm])
+        hdr_tbl.setStyle(TableStyle([
+            ("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+            ("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0),
+            ("LINEBELOW",(0,0),(-1,-1),2.2,accent),
+            ("BOTTOMPADDING",(0,0),(-1,-1),6),
+        ]))
+        story.append(hdr_tbl)
+        doc_tag=Table([[Paragraph("<b>%s</b>" % doc_title,doc_style)]],colWidths=[62*mm],hAlign="RIGHT")
+        doc_tag.setStyle(TableStyle([
+            ("BACKGROUND",(0,0),(-1,-1),accent),
+            ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
+            ("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),
+        ]))
+        story.extend([doc_tag,Spacer(1,4*mm)])
+    else:
+        header_right.extend([
+            Spacer(1,2*mm),
+            Paragraph("<b>%s</b>" % doc_title,ParagraphStyle("TaxTitle",parent=normal,fontName="Helvetica-Bold",fontSize=12,textColor=accent)),
+        ])
+        hdr_tbl=Table([[logo_cell,header_right]],colWidths=[24*mm,158*mm])
+        hdr_tbl.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0)]))
+        story.extend([hdr_tbl,Spacer(1,4*mm)])
 
+    m_label=head_label if modern else normal
     meta_tbl=Table([
-        [Paragraph("<b>Date of Invoice:</b>",normal),Paragraph(data["inv_date"],normal),
-         Paragraph("<b>Tax Invoice No.:</b>",normal),Paragraph(inv["invoice_no"],bold)],
-        [Paragraph("<b>Date of Supply:</b>",normal),Paragraph(data["supply_date"],normal),
-         Paragraph("<b>Sales Person:</b>",normal),Paragraph(inv["salesperson"] or "-",normal)],
+        [Paragraph("<b>%s</b>" % date1_label,m_label),Paragraph(data["inv_date"],normal),
+         Paragraph("<b>%s</b>" % number_label,m_label),Paragraph(inv["invoice_no"],bold)],
+        [Paragraph("<b>%s</b>" % date2_label,m_label),Paragraph(data["supply_date"],normal),
+         Paragraph("<b>Sales Person:</b>",m_label),Paragraph(inv["salesperson"] or "-",normal)],
     ],colWidths=[32*mm,59*mm,34*mm,57*mm])
     meta_tbl.setStyle(TableStyle([
-        ("BOX",(0,0),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(0,0),(-1,-1),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(0,-1),colors.HexColor("#edf3ff")),
-        ("BACKGROUND",(2,0),(2,-1),colors.HexColor("#edf3ff")),
+        ("BOX",(0,0),(-1,-1),0.6,border),
+        ("INNERGRID",(0,0),(-1,-1),0.4,grid),
+        ("BACKGROUND",(0,0),(0,-1),band if modern else soft),
+        ("BACKGROUND",(2,0),(2,-1),band if modern else soft),
         ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
     ]))
     story.extend([meta_tbl,Spacer(1,4*mm)])
@@ -176,21 +353,25 @@ def export_pdf(iid):
         f"<b>Delivery Address:</b> {inv['delivery_address']}" if inv["delivery_address"] else "",
     ] if x])
     party_tbl=Table([
-        [Paragraph("<b>From</b>",bold),Paragraph("<b>Bill To</b>",bold)],
+        [Paragraph("<b>From</b>",head_label if modern else bold),Paragraph("<b>%s</b>" % party_to_label,head_label if modern else bold)],
         [Paragraph(seller_lines,normal),Paragraph(buyer_lines,normal)],
-        [Paragraph(f"<b>Quote Ref:</b> {inv['quote_ref'] or '-'}",small),Paragraph(f"<b>Customer PO:</b> {inv['customer_po'] or '-'}",small)],
+        [Paragraph(f"<b>{party_ref_label}</b> {inv['quote_ref'] or '-'}",small),Paragraph(f"<b>Customer PO:</b> {inv['customer_po'] or '-'}",small)],
     ],colWidths=[91*mm,91*mm])
     party_tbl.setStyle(TableStyle([
-        ("BOX",(0,0),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(0,0),(-1,-1),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#edf3ff")),
+        ("BOX",(0,0),(-1,-1),0.6,border),
+        ("INNERGRID",(0,0),(-1,-1),0.4,grid),
+        ("BACKGROUND",(0,0),(-1,0),band if modern else soft),
         ("VALIGN",(0,0),(-1,-1),"TOP"),
         ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
     ]))
     story.extend([party_tbl,Spacer(1,5*mm)])
 
-    rows=[[Paragraph("<b>#</b>",bold),Paragraph("<b>Item Code</b>",bold),Paragraph("<b>Description</b>",bold),
-           Paragraph("<b>Unit Price</b>",right_bold),Paragraph("<b>Qty</b>",right_bold),Paragraph("<b>Extended Price</b>",right_bold)]]
+    cell_head=head_label if modern else bold
+    right_head=ParagraphStyle("InvRightHead",parent=head_label,alignment=2)
+    rows=[[Paragraph("<b>#</b>",cell_head),Paragraph("<b>Item Code</b>",cell_head),Paragraph("<b>Description</b>",cell_head),
+           Paragraph("<b>Unit Price</b>",right_head if modern else right_bold),
+           Paragraph("<b>Qty</b>",right_head if modern else right_bold),
+           Paragraph("<b>Extended Price</b>",right_head if modern else right_bold)]]
     for idx,it in enumerate(items,start=1):
         rows.append([
             Paragraph(str(idx),normal),
@@ -202,21 +383,21 @@ def export_pdf(iid):
         ])
     rows.append(["","","",Paragraph("<b>Total Value of Supply</b>",right_bold),"",Paragraph(_fmt_num(inv["subtotal"]),right_bold)])
     rows.append(["","","",Paragraph(f"<b>VAT ({data['vat_rate']}%)</b>",right_bold),"",Paragraph(_fmt_num(inv["vat"]),right_bold)])
-    rows.append(["","","",Paragraph("<b>Total Amount Including VAT (LKR)</b>",right_bold),"",Paragraph(f"<b>{_fmt_num(inv['total'])}</b>",right_bold)])
+    rows.append(["","","",Paragraph("<b>%s</b>" % total_label,right_bold),"",Paragraph(f"<b>{_fmt_num(inv['total'])}</b>",right_bold)])
 
     item_tbl=Table(rows,colWidths=[10*mm,24*mm,72*mm,26*mm,16*mm,34*mm],repeatRows=1)
     n_items=len(items)
     item_tbl.setStyle(TableStyle([
-        ("BOX",(0,0),(-1,n_items),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(0,0),(-1,n_items),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#172d62")),
-        ("TEXTCOLOR",(0,0),(-1,0),colors.white),
+        ("BOX",(0,0),(-1,n_items),0.6,border),
+        ("INNERGRID",(0,0),(-1,n_items),0.4,grid),
+        ("BACKGROUND",(0,0),(-1,0),band),
+        ("TEXTCOLOR",(0,0),(-1,0),white if modern else dark),
         ("SPAN",(3,n_items+1),(4,n_items+1)),
         ("SPAN",(3,n_items+2),(4,n_items+2)),
         ("SPAN",(3,n_items+3),(4,n_items+3)),
-        ("BOX",(3,n_items+1),(-1,-1),0.6,colors.HexColor("#c7d2e4")),
-        ("INNERGRID",(3,n_items+1),(-1,-1),0.4,colors.HexColor("#e1e7f0")),
-        ("BACKGROUND",(3,n_items+3),(-1,n_items+3),colors.HexColor("#edf3ff")),
+        ("BOX",(3,n_items+1),(-1,-1),0.6,border),
+        ("INNERGRID",(3,n_items+1),(-1,-1),0.4,grid),
+        ("BACKGROUND",(3,n_items+3),(-1,n_items+3),total_bg),
         ("VALIGN",(0,0),(-1,-1),"TOP"),
         ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
     ]))
@@ -238,12 +419,25 @@ def export_pdf(iid):
     ],colWidths=[45.5*mm,45.5*mm,45.5*mm,45.5*mm])
     sig_tbl.setStyle(TableStyle([("ALIGN",(0,0),(-1,-1),"CENTER"),("TOPPADDING",(0,0),(-1,-1),2),("BOTTOMPADDING",(0,0),(-1,-1),2)]))
     story.extend([sig_tbl,Spacer(1,6*mm)])
-    if data["footer"]:
-        story.append(Paragraph(data["footer"],ParagraphStyle("InvFoot",parent=small,alignment=1)))
 
-    doc.build(story)
+    def _draw_bottom_footer(canvas,_doc):
+        canvas.saveState()
+        y=bottom_edge
+        if partner_reader:
+            canvas.drawImage(partner_reader,14*mm,y,width=banner_w,height=banner_h,preserveAspectRatio=True,mask="auto")
+            y+=banner_h+2*mm
+        if addr_tbl:
+            addr_tbl.drawOn(canvas,14*mm,y)
+        canvas.restoreState()
+
+    doc.build(story,onFirstPage=_draw_bottom_footer,onLaterPages=_draw_bottom_footer)
     out.seek(0)
-    return out, inv["invoice_no"]
+    return out
+
+def export_pdf(iid):
+    data=get_invoice_export_data(iid)
+    if not data: return None, None
+    return build_invoice_pdf(data, data["inv"], data["items"], theme=setting("invoice_template")), data["inv"]["invoice_no"]
 
 def _set_cell_bg(cell,hex_color):
     shading=OxmlElement("w:shd")
@@ -257,7 +451,8 @@ def export_docx(iid):
     doc=Document()
     for sec in doc.sections:
         sec.page_width=Inches(8.27); sec.page_height=Inches(11.69)
-        sec.top_margin=Inches(0.5); sec.bottom_margin=Inches(0.5)
+        sec.top_margin=Inches(0.5); sec.bottom_margin=Inches(1.55)
+        sec.footer_distance=Inches(0.15)
         sec.left_margin=Inches(0.55); sec.right_margin=Inches(0.55)
     doc.styles["Normal"].font.name="Arial"
     doc.styles["Normal"].font.size=Pt(9.5)
@@ -317,8 +512,8 @@ def export_docx(iid):
     headers=["#","Item Code","Description","Unit Price","Qty","Extended Price"]
     widths=[Inches(0.4),Inches(0.95),Inches(2.85),Inches(1.0),Inches(0.65),Inches(1.25)]
     for i,h in enumerate(headers):
-        cell=tbl.rows[0].cells[i]; cell.width=widths[i]; _set_cell_bg(cell,"172D62")
-        p=cell.paragraphs[0]; run=p.add_run(h); run.bold=True; run.font.color.rgb=RGBColor(0xFF,0xFF,0xFF)
+        cell=tbl.rows[0].cells[i]; cell.width=widths[i]; _set_cell_bg(cell,"DBEAFE")
+        p=cell.paragraphs[0]; run=p.add_run(h); run.bold=True; run.font.color.rgb=RGBColor(0x17,0x2D,0x62)
         if i>=3: p.alignment=WD_ALIGN_PARAGRAPH.RIGHT
     for idx,it in enumerate(items,start=1):
         row=tbl.add_row().cells
@@ -362,11 +557,25 @@ def export_docx(iid):
         p_lbl=sig.rows[1].cells[i].paragraphs[0]; p_lbl.alignment=WD_ALIGN_PARAGRAPH.CENTER
         r=p_lbl.add_run(lbl); r.font.size=Pt(8.5); r.font.color.rgb=RGBColor(0x44,0x44,0x44)
 
+    sec=doc.sections[0]
+    ftr=sec.footer
+    empty_p=ftr.paragraphs[0] if ftr.paragraphs else None
     if data["footer"]:
-        p_foot=doc.add_paragraph(data["footer"])
-        p_foot.alignment=WD_ALIGN_PARAGRAPH.CENTER
-        p_foot.paragraph_format.space_before=Pt(10)
-        for run in p_foot.runs: run.font.size=Pt(8); run.font.color.rgb=RGBColor(0x55,0x55,0x55)
+        ftbl=ftr.add_table(rows=1,cols=1,width=Inches(7.17))
+        ftbl.style="Table Grid"
+        fcell=ftbl.rows[0].cells[0]
+        _set_cell_bg(fcell,"E8F0FE")
+        fp=fcell.paragraphs[0]; fp.alignment=WD_ALIGN_PARAGRAPH.CENTER
+        fp.paragraph_format.space_before=Pt(2); fp.paragraph_format.space_after=Pt(2)
+        fr=fp.add_run(data["footer"]); fr.font.size=Pt(8); fr.font.color.rgb=RGBColor(0x17,0x23,0x3B)
+    if empty_p is not None and (data["footer"] or _template_partner_logos()):
+        empty_p._element.getparent().remove(empty_p._element)
+    partner_stream=_template_partner_logos()
+    if partner_stream:
+        p_logo=ftr.add_paragraph()
+        p_logo.alignment=WD_ALIGN_PARAGRAPH.CENTER
+        p_logo.paragraph_format.space_before=Pt(4); p_logo.paragraph_format.space_after=Pt(0)
+        p_logo.add_run().add_picture(partner_stream,width=Inches(7.17))
 
     out=io.BytesIO(); doc.save(out); out.seek(0)
     return out, inv["invoice_no"]
@@ -374,18 +583,18 @@ def export_docx(iid):
 def export_workbook(inv_id):
     c=db()
     inv=c.execute("""SELECT i.*,cu.tin,cu.name,cu.address,cu.phone FROM invoices i
-        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=?""",(inv_id,)).fetchone()
-    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id",(inv_id,)).fetchall()
+        LEFT JOIN customers cu ON cu.id=i.customer_id WHERE i.id=%s""",(inv_id,)).fetchone()
+    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=%s ORDER BY id",(inv_id,)).fetchall()
     c.close()
     wb=load_workbook(TEMPLATE); ws=wb.active
     # Preserve the supplied spreadsheet's layout and cell styling.
     ws["C2"]="Cyrus Information Technologies (Private) Limited"
-    ws["C3"]=setting("br_text"); ws["C7"]=datetime.strptime(inv["invoice_date"],"%Y-%m-%d")
+    ws["C3"]=setting("br_text"); ws["C7"]=_as_date(inv["invoice_date"])
     ws["C7"].number_format="DD/MM/YYYY"; ws["F7"]=inv["invoice_no"]
     ws["A10"]=f"TIN# : {setting('company_tin')}\n"
     ws["A11"]=setting("company_name"); ws["A12"]="No 30, Dharmarama Road,"
     ws["A13"]="Colombo - 06"; ws["A14"]="Sri Lanka"; ws["A15"]=setting("company_phone")
-    ws["C16"]=datetime.strptime(inv["supply_date"],"%Y-%m-%d"); ws["C16"].number_format="DD/MM/YYYY"
+    ws["C16"]=_as_date(inv["supply_date"]); ws["C16"].number_format="DD/MM/YYYY"
     ws["F10"]=inv["tin"] or ""; ws["F11"]="\n".join(x for x in [inv["name"],inv["address"]] if x)
     ws["F15"]=inv["phone"] or ""; ws["F16"]=inv["delivery_address"] or ""
     ws["C19"]=inv["salesperson"] or ""; ws["C20"]=inv["quote_ref"] or ""; ws["C21"]=inv["customer_po"] or ""
@@ -406,6 +615,11 @@ def export_workbook(inv_id):
         try:
             im=XLImage(LOGO); im.width=85; im.height=85; ws.add_image(im,"A1")
         except Exception: pass
+    partner_stream=_template_partner_logos()
+    if partner_stream:
+        try:
+            pim=XLImage(partner_stream); pim.width=640; pim.height=67; ws.add_image(pim,"A53")
+        except Exception: pass
     out=io.BytesIO(); wb.save(out); out.seek(0); return out
 
 @app.template_filter("money")
@@ -419,8 +633,8 @@ def _dmy(v):
 @app.route("/login",methods=["GET","POST"])
 def login():
     if request.method=="POST":
-        c=db(); u=c.execute("SELECT * FROM users WHERE username=?",(request.form["username"],)).fetchone(); c.close()
-        if u and check_password_hash(u["password"],request.form["password"]):
+        c=db(); u=c.execute("SELECT * FROM users WHERE username=%s",(request.form["username"],)).fetchone(); c.close()
+        if u and u["is_active"] and check_password_hash(u["password"],request.form["password"]):
             session["username"]=u["username"]; session["role"]=u["role"]; log("LOGIN","Signed in"); return redirect("/")
         flash("Invalid username or password")
     return render_template("login.html")
@@ -442,18 +656,66 @@ def home():
 def customers():
     c=db()
     if request.method=="POST":
-        c.execute("INSERT INTO customers(tin,name,address,phone) VALUES(?,?,?,?)",(request.form.get("tin"),request.form["name"],request.form.get("address"),request.form.get("phone"))); c.commit(); log("CUSTOMER_CREATE",request.form["name"])
-    rows=c.execute("SELECT * FROM customers ORDER BY name").fetchall(); c.close()
+        c.execute("INSERT INTO customers(tin,name,address,phone) VALUES(%s,%s,%s,%s)",(request.form.get("tin"),request.form["name"],request.form.get("address"),request.form.get("phone"))); c.commit(); log("CUSTOMER_CREATE",request.form["name"])
+    rows=c.execute("""SELECT cu.*,
+        (SELECT COUNT(*) FROM invoices i WHERE i.customer_id=cu.id) AS invoice_count,
+        (SELECT COUNT(*) FROM quotations q WHERE q.customer_id=cu.id) AS quotation_count
+        FROM customers cu ORDER BY cu.name""").fetchall()
+    c.close()
     return render_template("customers.html", active="customers", rows=rows)
+
+@app.route("/customer/<int:cid>/delete",methods=["POST"])
+@login_required
+def delete_customer(cid):
+    c=db()
+    cust=c.execute("SELECT name FROM customers WHERE id=%s",(cid,)).fetchone()
+    if not cust:
+        c.close(); flash("Customer not found."); return redirect("/customers")
+    inv_count=c.execute("SELECT COUNT(*) AS n FROM invoices WHERE customer_id=%s",(cid,)).fetchone()["n"]
+    quote_count=c.execute("SELECT COUNT(*) AS n FROM quotations WHERE customer_id=%s",(cid,)).fetchone()["n"]
+    if inv_count or quote_count:
+        c.close()
+        flash("Cannot delete %s: it is used by %d invoice%s and %d quotation%s." % (
+            cust["name"], inv_count, "" if inv_count==1 else "s", quote_count, "" if quote_count==1 else "s"))
+        return redirect("/customers")
+    try:
+        c.execute("DELETE FROM customers WHERE id=%s",(cid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete customer: "+str(e)); return redirect("/customers")
+    c.close()
+    log("CUSTOMER_DELETE",cust["name"])
+    flash("Customer %s deleted." % cust["name"])
+    return redirect("/customers")
 
 @app.route("/products",methods=["GET","POST"])
 @login_required
 def products():
     c=db()
     if request.method=="POST":
-        c.execute("INSERT INTO products(code,description,price) VALUES(?,?,?)",(request.form.get("code"),request.form["description"],float(request.form["price"]))); c.commit(); log("PRODUCT_CREATE",request.form["description"])
+        c.execute("INSERT INTO products(code,description,price) VALUES(%s,%s,%s)",(request.form.get("code"),request.form["description"],float(request.form["price"]))); c.commit(); log("PRODUCT_CREATE",request.form["description"])
     rows=c.execute("SELECT * FROM products ORDER BY description").fetchall(); c.close()
     return render_template("products.html", active="products", rows=rows)
+
+@app.route("/product/<int:pid>/delete",methods=["POST"])
+@login_required
+def product_delete(pid):
+    c=db()
+    p=c.execute("SELECT id,code,description FROM products WHERE id=%s",(pid,)).fetchone()
+    if not p:
+        c.close(); flash("Product not found."); return redirect("/products")
+    try:
+        c.execute("DELETE FROM products WHERE id=%s",(pid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete product: "+str(e)); return redirect("/products")
+    c.close()
+    label=(p["code"]+" · " if p["code"] else "")+p["description"]
+    log("PRODUCT_DELETE",label)
+    flash("Product %s deleted." % p["description"])
+    return redirect("/products")
 
 def _parse_invoice_form():
     invdate=request.form["invoice_date"]; supply=request.form.get("supply_date") or invdate
@@ -478,7 +740,7 @@ def _render_invoice_form(inv=None,items=None):
     c=db(); customers=c.execute("SELECT * FROM customers ORDER BY name").fetchall(); products=c.execute("SELECT * FROM products ORDER BY description").fetchall(); c.close()
     today=date.today().isoformat()
     rows=items if items else [{"item_code":"","description":"","unit_price":0,"qty":1,"extended":0}]
-    products_json=[{"code":p["code"] or "","description":p["description"],"price":p["price"]} for p in products]
+    products_json=[{"code":p["code"] or "","description":p["description"],"price":float(p["price"] or 0)} for p in products]
     return render_template("invoice_form.html", active=("invoices" if inv else "new_invoice"), inv=inv, rows=rows,
                            customers=customers, products=products, products_json=products_json,
                            today=today, vat=setting("vat_rate"))
@@ -492,10 +754,10 @@ def new_invoice():
                 flash("Please set the next invoice sequence in Settings before issuing the first invoice."); return redirect("/settings")
             seq=int(setting("next_sequence")); d=_parse_invoice_form(); number=make_invoice_no(d["invoice_date"],seq)
             c=db(); cur=c.execute("""INSERT INTO invoices(invoice_no,invoice_date,supply_date,customer_id,salesperson,quote_ref,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,created_by,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(number,d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],session["username"],datetime.now().isoformat(timespec="seconds")))
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             iid=cur.lastrowid
-            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(?,?,?,?,?,?)",(iid,*line))
-            c.execute("UPDATE settings SET value=? WHERE key='next_sequence'",(str(seq+1),)); c.commit(); c.close()
+            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,*line))
+            c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_sequence'",(str(seq+1),)); c.commit(); c.close()
             log("INVOICE_ISSUED",number); return redirect(url_for("invoice_detail",iid=iid))
         except Exception as e:
             flash("Could not create invoice: "+str(e)); return redirect("/invoice/new")
@@ -504,16 +766,16 @@ def new_invoice():
 @app.route("/invoice/<int:iid>/edit",methods=["GET","POST"])
 @login_required
 def edit_invoice(iid):
-    c=db(); inv=c.execute("SELECT * FROM invoices WHERE id=?",(iid,)).fetchone()
-    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY id",(iid,)).fetchall(); c.close()
+    c=db(); inv=c.execute("SELECT * FROM invoices WHERE id=%s",(iid,)).fetchone()
+    items=c.execute("SELECT * FROM invoice_items WHERE invoice_id=%s ORDER BY id",(iid,)).fetchall(); c.close()
     if not inv: return "Not found",404
     if request.method=="POST":
         try:
             d=_parse_invoice_form()
-            c=db(); c.execute("""UPDATE invoices SET invoice_date=?,supply_date=?,customer_id=?,salesperson=?,quote_ref=?,customer_po=?,delivery_address=?,payment_mode=?,terms=?,subtotal=?,vat=?,total=?,amount_words=? WHERE id=?""",
+            c=db(); c.execute("""UPDATE invoices SET invoice_date=%s,supply_date=%s,customer_id=%s,salesperson=%s,quote_ref=%s,customer_po=%s,delivery_address=%s,payment_mode=%s,terms=%s,subtotal=%s,vat=%s,total=%s,amount_words=%s WHERE id=%s""",
                 (d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],iid))
-            c.execute("DELETE FROM invoice_items WHERE invoice_id=?",(iid,))
-            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(?,?,?,?,?,?)",(iid,*line))
+            c.execute("DELETE FROM invoice_items WHERE invoice_id=%s",(iid,))
+            for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,*line))
             c.commit(); c.close()
             log("INVOICE_UPDATED",inv["invoice_no"]); flash("Invoice updated.")
             return redirect(url_for("invoice_detail",iid=iid))
@@ -530,6 +792,27 @@ def invoices():
     for it in items: items_by_invoice.setdefault(it["invoice_id"],[]).append(it)
     return render_template("invoices.html", active="invoices", rows=rows, items_by_invoice=items_by_invoice)
 
+@app.route("/invoice/<int:iid>/delete",methods=["POST"])
+@login_required
+def delete_invoice(iid):
+    c=db()
+    inv=c.execute("SELECT invoice_no,total FROM invoices WHERE id=%s",(iid,)).fetchone()
+    if not inv:
+        c.close(); flash("Invoice not found."); return redirect("/invoices")
+    try:
+        # Release any quotation that was converted to this invoice so it can be converted again.
+        c.execute("UPDATE quotations SET status='Accepted',converted_invoice_id=NULL WHERE converted_invoice_id=%s",(iid,))
+        c.execute("DELETE FROM invoice_items WHERE invoice_id=%s",(iid,))
+        c.execute("DELETE FROM invoices WHERE id=%s",(iid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete invoice: "+str(e)); return redirect("/invoices")
+    c.close()
+    log("INVOICE_DELETED","%s (LKR %s)" % (inv["invoice_no"],_fmt_num(inv["total"])))
+    flash("Invoice %s deleted." % inv["invoice_no"])
+    return redirect("/invoices")
+
 @app.route("/invoice/<int:iid>")
 @login_required
 def invoice_detail(iid):
@@ -540,7 +823,7 @@ def invoice_detail(iid):
 @app.route("/invoice/<int:iid>/xlsx")
 @login_required
 def xlsx(iid):
-    b=export_workbook(iid); c=db(); inv=c.execute("SELECT invoice_no FROM invoices WHERE id=?",(iid,)).fetchone(); c.close()
+    b=export_workbook(iid); c=db(); inv=c.execute("SELECT invoice_no FROM invoices WHERE id=%s",(iid,)).fetchone(); c.close()
     if not inv: return "Not found",404
     log("INVOICE_EXPORT_XLSX",inv["invoice_no"])
     return send_file(b,as_attachment=True,download_name=inv["invoice_no"]+".xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -550,8 +833,9 @@ def xlsx(iid):
 def pdf(iid):
     b,inv_no=export_pdf(iid)
     if not b: return "Not found",404
-    log("INVOICE_EXPORT_PDF",inv_no)
-    return send_file(b,as_attachment=True,download_name=inv_no+".pdf",mimetype="application/pdf")
+    inline=request.args.get("inline")=="1"
+    log("INVOICE_PRINT_PDF" if inline else "INVOICE_EXPORT_PDF",inv_no)
+    return send_file(b,as_attachment=not inline,download_name=inv_no+".pdf",mimetype="application/pdf")
 
 @app.route("/invoice/<int:iid>/docx")
 @login_required
@@ -561,17 +845,267 @@ def docx_export(iid):
     log("INVOICE_EXPORT_DOCX",inv_no)
     return send_file(b,as_attachment=True,download_name=inv_no+".docx",mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
+def _parse_quotation_form():
+    qdate=request.form["quotation_date"]
+    valid=request.form.get("valid_until") or None
+    codes=request.form.getlist("item_code[]"); descs=request.form.getlist("description[]")
+    prices=request.form.getlist("price[]"); qtys=request.form.getlist("qty[]")
+    lines=[]; subtotal=0
+    for code,desc,price,qty in zip(codes,descs,prices,qtys):
+        if desc.strip():
+            p=float(price or 0); q=float(qty or 0); ext=p*q; subtotal+=ext; lines.append((code,desc,p,q,ext))
+    vat=subtotal*float(setting("vat_rate"))/100; total=subtotal+vat
+    return {
+        "quotation_date": qdate, "valid_until": valid,
+        "customer_id": request.form.get("customer_id") or None,
+        "salesperson": request.form.get("salesperson"),
+        "customer_po": request.form.get("customer_po"), "delivery_address": request.form.get("delivery_address"),
+        "payment_mode": request.form.get("payment_mode"), "terms": request.form.get("terms"),
+        "subtotal": subtotal, "vat": vat, "total": total, "amount_words": amount_words(total),
+        "lines": lines,
+    }
+
+def _render_quotation_form(q=None,items=None):
+    c=db(); customers=c.execute("SELECT * FROM customers ORDER BY name").fetchall(); products=c.execute("SELECT * FROM products ORDER BY description").fetchall(); c.close()
+    today=date.today().isoformat()
+    default_valid=(date.today()+timedelta(days=30)).isoformat()
+    rows=items if items else [{"item_code":"","description":"","unit_price":0,"qty":1,"extended":0}]
+    products_json=[{"code":p["code"] or "","description":p["description"],"price":float(p["price"] or 0)} for p in products]
+    return render_template("quotation_form.html", active=("quotations" if q else "new_quotation"), q=q, rows=rows,
+                           customers=customers, products=products, products_json=products_json,
+                           today=today, default_valid=default_valid, vat=setting("vat_rate"),
+                           statuses=QUOTATION_STATUSES)
+
+@app.route("/quotations")
+@login_required
+def quotations():
+    c=db(); rows=c.execute("SELECT * FROM quotations ORDER BY id DESC").fetchall()
+    items=c.execute("SELECT * FROM quotation_items ORDER BY id").fetchall(); c.close()
+    items_by_quotation={}
+    for it in items: items_by_quotation.setdefault(it["quotation_id"],[]).append(it)
+    for q in rows: q["display_status"]=_quotation_display_status(q)
+    return render_template("quotations.html", active="quotations", rows=rows,
+                           items_by_quotation=items_by_quotation, statuses=QUOTATION_STATUSES)
+
+@app.route("/quotation/new",methods=["GET","POST"])
+@login_required
+def new_quotation():
+    if request.method=="POST":
+        try:
+            seq_raw=setting("next_quotation_sequence"); seq=int(seq_raw) if seq_raw else 1
+            d=_parse_quotation_form(); number=make_quotation_no(d["quotation_date"],seq)
+            status=request.form.get("status") or "Draft"
+            if status not in QUOTATION_STATUSES or status=="Converted": status="Draft"
+            c=db(); cur=c.execute("""INSERT INTO quotations(quotation_no,quotation_date,valid_until,customer_id,salesperson,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,status,created_by,created_at)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,d["quotation_date"],d["valid_until"],d["customer_id"],d["salesperson"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],status,session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+            qid=cur.lastrowid
+            for line in d["lines"]: c.execute("INSERT INTO quotation_items(quotation_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(qid,*line))
+            c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_quotation_sequence'",(str(seq+1),)); c.commit(); c.close()
+            log("QUOTATION_CREATED",number); flash("Quotation created.")
+            return redirect(url_for("quotation_detail",qid=qid))
+        except Exception as e:
+            flash("Could not create quotation: "+str(e)); return redirect("/quotation/new")
+    return _render_quotation_form()
+
+@app.route("/quotation/<int:qid>")
+@login_required
+def quotation_detail(qid):
+    data=get_quotation_export_data(qid)
+    if not data: return "Not found",404
+    q=data["q"]; q["display_status"]=_quotation_display_status(q)
+    return render_template("quotation_detail.html", active="quotations", q=q, items=data["items"],
+                           doc=data, statuses=QUOTATION_STATUSES)
+
+@app.route("/quotation/<int:qid>/edit",methods=["GET","POST"])
+@login_required
+def edit_quotation(qid):
+    c=db(); q=c.execute("SELECT * FROM quotations WHERE id=%s",(qid,)).fetchone()
+    items=c.execute("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY id",(qid,)).fetchall(); c.close()
+    if not q: return "Not found",404
+    if request.method=="POST":
+        try:
+            d=_parse_quotation_form()
+            status=q["status"]
+            if not q["converted_invoice_id"]:
+                new_status=request.form.get("status")
+                if new_status in QUOTATION_STATUSES and new_status!="Converted": status=new_status
+            c=db(); c.execute("""UPDATE quotations SET quotation_date=%s,valid_until=%s,customer_id=%s,salesperson=%s,customer_po=%s,delivery_address=%s,payment_mode=%s,terms=%s,subtotal=%s,vat=%s,total=%s,amount_words=%s,status=%s WHERE id=%s""",
+                (d["quotation_date"],d["valid_until"],d["customer_id"],d["salesperson"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],status,qid))
+            c.execute("DELETE FROM quotation_items WHERE quotation_id=%s",(qid,))
+            for line in d["lines"]: c.execute("INSERT INTO quotation_items(quotation_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(qid,*line))
+            c.commit(); c.close()
+            log("QUOTATION_UPDATED",q["quotation_no"]); flash("Quotation updated.")
+            return redirect(url_for("quotation_detail",qid=qid))
+        except Exception as e:
+            flash("Could not update quotation: "+str(e)); return redirect(url_for("edit_quotation",qid=qid))
+    return _render_quotation_form(q=q,items=items)
+
+@app.route("/quotation/<int:qid>/status",methods=["POST"])
+@login_required
+def quotation_status(qid):
+    status=request.form.get("status") or "Draft"
+    if status not in QUOTATION_STATUSES or status=="Converted":
+        flash("Choose a valid quotation status. Use Convert to invoice to mark it Converted.")
+        return redirect(url_for("quotation_detail",qid=qid))
+    c=db(); q=c.execute("SELECT quotation_no,status,converted_invoice_id FROM quotations WHERE id=%s",(qid,)).fetchone()
+    if not q: c.close(); return "Not found",404
+    if q["converted_invoice_id"]:
+        c.close(); flash("A converted quotation cannot change status."); return redirect(url_for("quotation_detail",qid=qid))
+    c.execute("UPDATE quotations SET status=%s WHERE id=%s",(status,qid)); c.commit(); c.close()
+    log("QUOTATION_STATUS","%s -> %s" % (q["quotation_no"],status)); flash("Quotation status updated.")
+    return redirect(url_for("quotation_detail",qid=qid))
+
+@app.route("/quotation/<int:qid>/pdf")
+@login_required
+def quotation_pdf(qid):
+    data=get_quotation_export_data(qid)
+    if not data: return "Not found",404
+    b=build_invoice_pdf(data,data["q"],data["items"],doc_title="QUOTATION",
+                        date1_label="Quotation Date:",number_label="Quotation No.:",
+                        date2_label="Valid Until:",party_to_label="To",
+                        party_ref_label="Reference:",total_label="Quotation Total (LKR)",
+                        theme=setting("quotation_template"))
+    inline=request.args.get("inline")=="1"
+    log("QUOTATION_PRINT_PDF" if inline else "QUOTATION_EXPORT_PDF",data["q"]["quotation_no"])
+    return send_file(b,as_attachment=not inline,download_name=data["q"]["quotation_no"]+".pdf",mimetype="application/pdf")
+
+@app.route("/quotation/<int:qid>/convert",methods=["POST"])
+@login_required
+def quotation_convert(qid):
+    c=db()
+    q=c.execute("SELECT * FROM quotations WHERE id=%s",(qid,)).fetchone()
+    if not q: c.close(); return "Not found",404
+    if q["converted_invoice_id"]:
+        iid=q["converted_invoice_id"]; c.close()
+        flash("This quotation has already been converted."); return redirect(url_for("invoice_detail",iid=iid))
+    seq_raw=setting("next_sequence")
+    if not seq_raw:
+        c.close(); flash("Please set the next invoice sequence in Settings before converting a quotation."); return redirect("/settings")
+    try:
+        seq=int(seq_raw); items=c.execute("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY id",(qid,)).fetchall()
+        today=date.today().isoformat(); number=make_invoice_no(today,seq)
+        cur=c.execute("""INSERT INTO invoices(invoice_no,invoice_date,supply_date,customer_id,salesperson,quote_ref,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,created_by,created_at)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,today,today,q["customer_id"],q["salesperson"],q["quotation_no"],q["customer_po"],q["delivery_address"],q["payment_mode"],q["terms"],q["subtotal"],q["vat"],q["total"],q["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+        iid=cur.lastrowid
+        for it in items: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,it["item_code"],it["description"],it["unit_price"],it["qty"],it["extended"]))
+        c.execute("UPDATE quotations SET status='Converted',converted_invoice_id=%s WHERE id=%s",(iid,qid))
+        c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_sequence'",(str(seq+1),))
+        c.commit(); c.close()
+        log("QUOTATION_CONVERTED","%s -> %s" % (q["quotation_no"],number))
+        flash("Quotation converted to invoice "+number+".")
+        return redirect(url_for("invoice_detail",iid=iid))
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not convert quotation: "+str(e)); return redirect(url_for("quotation_detail",qid=qid))
+
+@app.route("/quotation/<int:qid>/delete",methods=["POST"])
+@login_required
+def delete_quotation(qid):
+    c=db()
+    q=c.execute("SELECT quotation_no,converted_invoice_id FROM quotations WHERE id=%s",(qid,)).fetchone()
+    if not q:
+        c.close(); flash("Quotation not found."); return redirect("/quotations")
+    try:
+        c.execute("DELETE FROM quotation_items WHERE quotation_id=%s",(qid,))
+        c.execute("DELETE FROM quotations WHERE id=%s",(qid,))
+        c.commit()
+    except Exception as e:
+        c.rollback(); c.close()
+        flash("Could not delete quotation: "+str(e)); return redirect("/quotations")
+    c.close()
+    log("QUOTATION_DELETED",q["quotation_no"])
+    flash("Quotation %s deleted." % q["quotation_no"])
+    return redirect("/quotations")
+
+SETTING_KEYS=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text","invoice_template","quotation_template"]
+
+def settings_from_form(form):
+    """Current form values, falling back to stored settings for missing keys."""
+    vals={}
+    for k in SETTING_KEYS:
+        v=form.get(k)
+        vals[k]=setting(k) if v is None else v
+    return vals
+
+def _preview_number(vals):
+    seq="".join(ch for ch in (vals.get("next_sequence") or "") if ch.isdigit())
+    seq=int(seq) if seq else 1
+    code=(vals.get("company_code") or "CITL").strip() or "CITL"
+    return "%s_%s_%05d" % (date.today().strftime("%y%b").upper(),code,seq)
+
+def preview_invoice_data(vals):
+    """Sample invoice used by the Settings live preview (never written to MySQL)."""
+    today=date.today().isoformat()
+    items=[
+        {"item_code":"SAMPLE-1","description":"Sample product line","unit_price":650.0,"qty":2,"extended":1300.0},
+        {"item_code":"SERVICE","description":"Sample service line","unit_price":1000.0,"qty":1,"extended":1000.0},
+    ]
+    subtotal=sum(it["extended"] for it in items)
+    try: rate=float(vals.get("vat_rate") or 0)
+    except (TypeError,ValueError): rate=0.0
+    vat=subtotal*rate/100
+    total=subtotal+vat
+    inv={
+        "invoice_no":_preview_number(vals),
+        "invoice_date":today,"supply_date":today,
+        "salesperson":"Sample User","quote_ref":"Q-0001","customer_po":"PO-0001",
+        "tin":"000000000","name":"Sample Customer (Pvt) Ltd",
+        "address":"No 1, Sample Road\nColombo - 01\nSri Lanka","phone":"(+94) 11 000 0000",
+        "delivery_address":"Same as billing address",
+        "payment_mode":"Bank Transfer","terms":"30 days",
+        "subtotal":subtotal,"vat":vat,"total":total,"amount_words":amount_words(total),
+    }
+    return {
+        "inv":inv,"items":items,
+        "inv_date":_fmt_date(today),"supply_date":_fmt_date(today),
+        "company_name":vals.get("company_name") or "Cyrus Information Technologies (Pvt) Ltd",
+        "company_tin":vals.get("company_tin") or "",
+        "company_address":(vals.get("company_address") or "").replace("\\n","\n"),
+        "company_phone":vals.get("company_phone") or "",
+        "br_text":vals.get("br_text") or "",
+        "vat_rate":vals.get("vat_rate") or "18",
+        "bank_text":(vals.get("bank_text") or "").replace("\\n","\n"),
+        "footer":vals.get("footer") or "",
+    }
+
+def _preview_quotation_number(vals):
+    seq="".join(ch for ch in (vals.get("next_quotation_sequence") or "") if ch.isdigit())
+    seq=int(seq) if seq else 1
+    code=(vals.get("company_code") or "CITL").strip() or "CITL"
+    return "%s_%s_Q%05d" % (date.today().strftime("%y%b").upper(),code,seq)
+
+@app.route("/settings/preview.pdf",methods=["POST"])
+@login_required
+def settings_preview_pdf():
+    vals=settings_from_form(request.form)
+    data=preview_invoice_data(vals)
+    if request.form.get("preview_doc")=="quotation":
+        data["inv"]["invoice_no"]=_preview_quotation_number(vals)
+        pdf=build_invoice_pdf(data,data["inv"],data["items"],doc_title="QUOTATION",
+                              date1_label="Quotation Date:",number_label="Quotation No.:",
+                              date2_label="Valid Until:",party_to_label="To",
+                              party_ref_label="Reference:",total_label="Quotation Total (LKR)",
+                              theme=vals.get("quotation_template") or "classic")
+        download_name="quotation-preview.pdf"
+    else:
+        pdf=build_invoice_pdf(data,data["inv"],data["items"],
+                              theme=vals.get("invoice_template") or "classic")
+        download_name="invoice-preview.pdf"
+    resp=send_file(pdf,mimetype="application/pdf",download_name=download_name)
+    resp.headers["Cache-Control"]="no-store, max-age=0"
+    return resp
+
 @app.route("/settings",methods=["GET","POST"])
 @login_required
 def settings():
     if request.method=="POST":
-        keys=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","br_text"]
+        keys=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text","invoice_template","quotation_template"]
         c=db()
-        for k in keys:c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,request.form.get(k,"")))
+        for k in keys:c.execute("INSERT INTO settings(setting_key,setting_value) VALUES(%s,%s) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",(k,request.form.get(k,"")))
         c.commit(); c.close(); log("SETTINGS_UPDATE","Company/invoice settings updated"); flash("Settings saved.")
         return redirect("/settings")
-    vals={k:setting(k) for k in ["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","br_text"]}
-    return render_template("settings.html", active="settings", vals=vals)
+    vals={k:setting(k) for k in SETTING_KEYS}
+    return render_template("settings.html", active="settings", vals=vals, doc_templates=pdf_template_choices())
 
 @app.route("/logs")
 @login_required

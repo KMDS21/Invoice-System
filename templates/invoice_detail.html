@@ -20,7 +20,7 @@
       <a class="btn btn-outline" href="/invoice/{{ inv.id }}/pdf">{{ ic.icon('download') }} PDF</a>
       <a class="btn btn-outline" href="/invoice/{{ inv.id }}/docx">{{ ic.icon('download') }} Word</a>
       <a class="btn btn-outline" href="/invoice/{{ inv.id }}/xlsx">{{ ic.icon('download') }} Excel</a>
-      <button class="btn btn-default" type="button" onclick="window.print()">{{ ic.icon('printer') }} Print</button>
+      <button class="btn btn-default" type="button" onclick="printInvoicePdf({{ inv.id }})">{{ ic.icon('printer') }} Print</button>
     </div>
   </div>
 
@@ -161,8 +161,8 @@
 </div>
 
 {# ============================ PRINT VIEW ============================= #}
-{# Mirrors export_pdf(): header, meta, parties, items, totals, words,
-   payment, bank text, signatures and footer, on A4.                     #}
+{# Mirrors export_pdf(): header with contact band, meta, parties, items,
+   totals, words, payment, bank text and signatures, on A4.              #}
 <div class="print-only print-doc" aria-hidden="true">
   <table class="doc-head">
     <tr>
@@ -273,8 +273,37 @@
     </tr>
   </table>
 
-  {% if doc.footer %}
-  <div class="doc-footer">{{ doc.footer }}</div>
-  {% endif %}
+  <div class="doc-bottom-footer">
+    {% if doc.footer %}
+    <div class="doc-address-box">{{ doc.footer }}</div>
+    {% endif %}
+    <img class="doc-partner-logos" src="{{ url_for('static', filename='img/partner_logos.jpg') }}" alt="">
+  </div>
 </div>
+
+<script>
+function printInvoicePdf(id) {
+  var url = '/invoice/' + id + '/pdf?inline=1&_=' + Date.now();
+  var frame = document.getElementById('pdf-print-frame');
+  if (!frame) {
+    frame = document.createElement('iframe');
+    frame.id = 'pdf-print-frame';
+    frame.style.position = 'fixed';
+    frame.style.width = '0';
+    frame.style.height = '0';
+    frame.style.border = '0';
+    frame.style.visibility = 'hidden';
+    document.body.appendChild(frame);
+  }
+  frame.onload = function () {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch (e) {
+      window.open(url, '_blank');
+    }
+  };
+  frame.src = url;
+}
+</script>
 {% endblock %}
