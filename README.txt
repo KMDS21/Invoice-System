@@ -160,9 +160,9 @@ KNOWN FIRST-BUILD LIMITATIONS
 - Existing invoice records are preserved in the Registry; open any invoice to view, edit, print or download it.
 - Excel export uses openpyxl and preserves workbook formatting; PDF invoices are generated with ReportLab.
 
-DEPLOYING THE `demo` BRANCH TO RENDER (demo branch only)
---------------------------------------------------------
-The demo branch adds render.yaml, a Procfile, gunicorn in requirements.txt and a
+DEPLOYING TO RENDER
+-------------------
+The repository ships render.yaml, a Procfile, gunicorn in requirements.txt and a
 PORT-aware server entry point. Everything is PostgreSQL-based.
 
 1. Create a PostgreSQL database and copy its connection URL. As of December 2026
@@ -174,9 +174,9 @@ PORT-aware server entry point. Everything is PostgreSQL-based.
        database expires 30 days after creation.
    Supabase and Aiven PostgreSQL also work. The database may be called anything;
    the app creates its tables inside it.
-2. Push the branch:  git push -u origin demo
+2. Push the branch you want to deploy:  git push -u origin main
 3. Create the Render service: New + > Web Service (or Blueprint if you want
-   render.yaml to configure it), repository, branch `demo`,
+   render.yaml to configure it), repository, branch `main`,
    Build Command  pip install --upgrade pip && pip install -r requirements.txt
    Start Command  gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
    Health Check Path  /login
@@ -191,16 +191,16 @@ PORT-aware server entry point. Everything is PostgreSQL-based.
    Managed providers create the database themselves, so the app does not need
    permission to run CREATE DATABASE.
 6. Open the service URL and sign in. Change the admin password via
-   CITL_ADMIN_PASSWORD before sharing the demo.
+   CITL_ADMIN_PASSWORD before sharing the site.
    To confirm the URL from this PC before deploying, run: python check_db.py
 
 Notes: the free Render instance sleeps after inactivity and takes ~30s to wake.
-The demo has a single shared admin login, so do not put real customer data in it.
+A public demo has a single shared admin login, so do not put real customer data
+in it.
 
-DEMONSTRATION DATA (demo branch only)
--------------------------------------
-The demo branch includes seed_demo_data.py, which fills an empty database with a
-realistic demo dataset:
+DEMONSTRATION DATA
+------------------
+seed_demo_data.py fills an empty database with a realistic demo dataset:
 5 customers, 10 products, 5 invoices and 5 quotations (Draft, Sent, Accepted,
 Expired and Converted), plus activity-log entries, company settings and the next
 invoice/quotation sequence.
@@ -222,7 +222,7 @@ Without --replace the script refuses to touch a database that already contains
 customers, products, invoices or quotations, so it cannot wipe real data by
 accident.
 
-Preview the demo on its own database and port without touching the live data:
+Preview the demo data on its own database and port without touching live data:
     set CITL_DB_NAME=cyrus_demo
     .venv\Scripts\python.exe seed_demo_data.py --replace
     set PORT=5001
@@ -233,16 +233,16 @@ TROUBLESHOOTING RENDER
 ----------------------
 Symptom: the log shows `Running 'python app.py'` and a traceback at app.py line 65
 with "connection to server at 127.0.0.1 ... failed".
-  Cause: the service is building the `main` branch, so it has no render.yaml and
-  uses Render's default start command. The database variables are also unset.
-  Fix:   service Settings -> Branch = demo
+  Cause: the service has no database settings, so the app falls back to a local
+  PostgreSQL server that does not exist on Render.
+  Fix:   service Settings -> Branch = main
          Start Command = gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
          Health Check Path = /login
          add CITL_DATABASE_URL (and CITL_ADMIN_PASSWORD).
 Symptom: "connection ... failed: timeout expired" or
 "FATAL: no pg_hba.conf entry for host ... no encryption".
   Cause: wrong host/port, the provider's IP allow-list, or missing TLS.
-  Fix:   allow connections from 0.0.0.0/0 (demo only) in the provider console and
+  Fix:   allow connections from 0.0.0.0/0 (public demo only) in the provider console and
          keep ?sslmode=require in CITL_DATABASE_URL (Neon always ends with it).
 Symptom: "password authentication failed for user ..." or
 "database ... does not exist".

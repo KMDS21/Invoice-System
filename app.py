@@ -24,6 +24,13 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
 
 APP_DIR=os.path.dirname(os.path.abspath(__file__))
+# Load settings from .env (next to this file) for local runs. Real environment
+# variables always win, so Render's values are never overwritten by the file.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(APP_DIR,".env"))
+except ImportError:
+    pass
 # A single connection URL wins when it is set (Render and Neon both provide one).
 DB_URL=os.environ.get("CITL_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
 DB_HOST=os.environ.get("CITL_DB_HOST","127.0.0.1")

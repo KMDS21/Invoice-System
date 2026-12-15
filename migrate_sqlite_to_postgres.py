@@ -25,6 +25,14 @@ import sys
 import psycopg
 from psycopg import sql
 
+# Read .env so the migration targets the same database as the application.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+except ImportError:
+    pass
+
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SQLITE_FILE = os.path.join(APP_DIR, "cyrus_invoice.db")
 SCHEMA_FILE = os.path.join(APP_DIR, "cyrus_invoice_postgres.sql")

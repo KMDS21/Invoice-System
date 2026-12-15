@@ -27,6 +27,14 @@ from urllib.parse import urlsplit
 
 import psycopg
 
+# Read .env so the script sees the same settings as the application.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+except ImportError:
+    pass
+
 DB_URL = os.environ.get("CITL_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
 DB_HOST = os.environ.get("CITL_DB_HOST", "127.0.0.1")
 DB_PORT = int(os.environ.get("CITL_DB_PORT", "5432"))

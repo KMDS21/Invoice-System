@@ -1,0 +1,38 @@
+# Render Blueprint for the Cyrus Invoice System hosted deployment.
+#
+# PostgreSQL is the only supported database. Use a managed provider such as
+# Neon (free, permanent) or a Render Postgres instance, and put its connection
+# URL in CITL_DATABASE_URL. Neon URLs already carry ?sslmode=require.
+#
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: cyrus-invoice-demo
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120 --access-logfile - --error-logfile -
+    healthCheckPath: /login
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      # Paste the full PostgreSQL URL, e.g.
+      #   postgresql://user:password@host/dbname?sslmode=require
+      - key: CITL_DATABASE_URL
+        sync: false
+      - key: CITL_ADMIN_PASSWORD
+        sync: false
+      - key: CITL_SECRET_KEY
+        generateValue: true
+      - key: CITL_SECURE_COOKIES
+        value: "1"
+
+# Optional: let Render create the database itself. A free Render Postgres
+# database expires 30 days after creation, so Neon is the better long-term
+# free option. To use Render Postgres instead, add a top-level `databases:`
+# entry named cyrus-invoice-db (plan: free, databaseName: cyrus_invoice) and
+# replace CITL_DATABASE_URL with a fromDatabase reference to its
+# connectionString property.
