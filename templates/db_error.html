@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Database unavailable &mdash; Cyrus Invoice System</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #f5f6f8; color: #1c2330;
+    }
+    .card {
+      max-width: 34rem; margin: 2rem; padding: 2rem 2.25rem;
+      background: #fff; border: 1px solid #e3e7ee; border-radius: 14px;
+      box-shadow: 0 12px 32px rgba(20, 30, 50, .08);
+    }
+    h1 { margin: 0 0 .5rem; font-size: 1.25rem; }
+    p { margin: .5rem 0; line-height: 1.55; color: #4a5568; font-size: .95rem; }
+    code { background: #f1f3f7; padding: .1rem .35rem; border-radius: 5px; font-size: .85rem; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #12161d; color: #e7ecf3; }
+      .card { background: #1a212b; border-color: #2a3341; box-shadow: none; }
+      p { color: #a9b6c8; }
+      code { background: #232c38; }
+      pre { background: #232c38 !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Database unavailable</h1>
+    <p>The application is running but cannot reach its PostgreSQL database right now.</p>
+    <p>Check the environment variables <code>CITL_DATABASE_URL</code> or
+       <code>CITL_DB_HOST</code>, <code>CITL_DB_PORT</code>,
+       <code>CITL_DB_USER</code>, <code>CITL_DB_PASSWORD</code> and <code>CITL_DB_NAME</code>,
+       and confirm the database allows connections from this server.</p>
+    <p>Reload this page once the database is reachable.</p>
+    {% if detail %}
+    <p style="margin-top:1.25rem">Diagnostic detail (CITL_DB_DEBUG is on):</p>
+    <pre style="white-space:pre-wrap;background:#f1f3f7;padding:.75rem 1rem;border-radius:8px;font-size:.8rem;overflow:auto">{{ detail }}</pre>
+    {% endif %}
+  </main>
+</body>
+</html>

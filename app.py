@@ -1,10 +1,11 @@
 
-import os, io, zipfile
+import os, io, zipfile, time
 from PIL import Image as PILImage
 from datetime import date, datetime, timedelta
 from functools import wraps
-import pymysql
-from pymysql.cursors import DictCursor
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
 from flask import Flask, request, redirect, url_for, session, flash, send_file, render_template
 from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import load_workbook
@@ -23,22 +24,49 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
 
 APP_DIR=os.path.dirname(os.path.abspath(__file__))
+# A single connection URL wins when it is set (Render and Neon both provide one).
+DB_URL=os.environ.get("CITL_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
 DB_HOST=os.environ.get("CITL_DB_HOST","127.0.0.1")
-DB_PORT=int(os.environ.get("CITL_DB_PORT","3306"))
-DB_USER=os.environ.get("CITL_DB_USER","root")
+DB_PORT=int(os.environ.get("CITL_DB_PORT","5432"))
+DB_USER=os.environ.get("CITL_DB_USER","postgres")
 DB_PASSWORD=os.environ.get("CITL_DB_PASSWORD","")
 DB_NAME=os.environ.get("CITL_DB_NAME","cyrus_invoice")
-SQL_FILE=os.path.join(APP_DIR,"cyrus_invoice_mysql.sql")
+# Managed PostgreSQL providers require TLS. Leave blank for local connections;
+# set CITL_DB_SSLMODE=require for a remote server without a full URL.
+DB_SSLMODE=os.environ.get("CITL_DB_SSLMODE","").strip()
+PORT=int(os.environ.get("PORT","5000"))
+SQL_FILE=os.path.join(APP_DIR,"cyrus_invoice_postgres.sql")
 TEMPLATE=os.path.join(APP_DIR,"invoice_template.xlsx")
 LOGO=os.path.join(APP_DIR,"cyrus_logo.png")
 app=Flask(__name__)
 app.secret_key=os.environ.get("CITL_SECRET_KEY","CHANGE-THIS-SECRET-KEY-BEFORE-USE")
+# On a public host such as Render the app is served over HTTPS, so the session
+# cookie can be marked secure. Leave disabled for plain-HTTP office LAN use.
+app.config["SESSION_COOKIE_SECURE"]=os.environ.get("CITL_SECURE_COOKIES","0")=="1"
+app.config["SESSION_COOKIE_HTTPONLY"]=True
+app.config["SESSION_COOKIE_SAMESITE"]="Lax"
+
+def _connect(**extra):
+    """Open a PostgreSQL connection, using a URL when one is configured.
+
+    Server-side prepared statements are disabled: managed providers such as Neon
+    put a PgBouncer-style pooler in front of the database, and prepared statements
+    are not safe across pooled connections.
+    """
+    if DB_URL:
+        return psycopg.connect(DB_URL,row_factory=dict_row,connect_timeout=15,
+                               prepare_threshold=None,**extra)
+    kw=dict(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,dbname=DB_NAME,
+            row_factory=dict_row,connect_timeout=15,prepare_threshold=None)
+    if DB_SSLMODE:
+        kw["sslmode"]=DB_SSLMODE
+    kw.update(extra)
+    return psycopg.connect(**kw)
 
 class DBConnection:
     """Small adapter so routes can keep using conn.execute(...).fetchone()."""
     def __init__(self):
-        self.conn=pymysql.connect(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,
-                                  database=DB_NAME,charset="utf8mb4",cursorclass=DictCursor)
+        self.conn=_connect()
         self.cur=self.conn.cursor()
     def execute(self,sql,params=None):
         self.cur.execute(sql,params)
@@ -60,27 +88,53 @@ def _sql_statements(text):
         if stmt:
             yield stmt
 
-def init_db():
-    # The database itself must exist before a connection can select it.
-    root=pymysql.connect(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,charset="utf8mb4")
+def _create_database():
+    """Create the database on a local server when it does not exist yet."""
+    if DB_URL:
+        return  # managed providers create the database for you
+    kw=dict(host=DB_HOST,port=DB_PORT,user=DB_USER,password=DB_PASSWORD,dbname="postgres",
+            connect_timeout=15,autocommit=True)
+    if DB_SSLMODE:
+        kw["sslmode"]=DB_SSLMODE
+    try:
+        root=psycopg.connect(**kw)
+    except psycopg.Error as e:
+        print("init_db: cannot reach the 'postgres' maintenance database (%s)" % e,flush=True)
+        return
     try:
         with root.cursor() as cur:
-            cur.execute("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" % DB_NAME.replace("`","``"))
-        root.commit()
+            cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(DB_NAME)))
+        print("init_db: created database %r" % DB_NAME,flush=True)
+    except psycopg.errors.DuplicateDatabase:
+        pass
+    except psycopg.Error as e:
+        print("init_db: could not create database %r (%s)" % (DB_NAME,e),flush=True)
     finally:
         root.close()
 
+def init_db():
     if not os.path.exists(SQL_FILE):
         raise RuntimeError("Schema file not found: %s" % SQL_FILE)
     with open(SQL_FILE,encoding="utf-8") as fh:
-        statements=list(_sql_statements(fh.read()))
+        statements=[s for s in _sql_statements(fh.read())
+                    if not s.lstrip().upper().startswith(("CREATE DATABASE","USE "))]
 
-    c=db()
+    # On a local server the database may not exist yet. psycopg does not expose
+    # a SQLSTATE for connection failures, so attempt the create first and let
+    # the connection below report any real problem (wrong password, no server).
+    _create_database()
+
+    c=None
+    for attempt in range(1,6):
+        try:
+            c=db()
+            break
+        except psycopg.OperationalError as e:
+            if attempt==5 or "does not exist" in str(e) or "authentication failed" in str(e): raise
+            print("init_db: database not ready (attempt %d/5): %s" % (attempt,e),flush=True)
+            time.sleep(3)
     try:
         for stmt in statements:
-            head=stmt.lstrip().upper()
-            if head.startswith("CREATE DATABASE") or head.startswith("USE "):
-                continue
             c.execute(stmt)
         if not c.execute("SELECT id FROM users LIMIT 1").fetchone():
             c.execute("INSERT INTO users(username,password,role) VALUES(%s,%s,%s)",
@@ -754,12 +808,14 @@ def new_invoice():
                 flash("Please set the next invoice sequence in Settings before issuing the first invoice."); return redirect("/settings")
             seq=int(setting("next_sequence")); d=_parse_invoice_form(); number=make_invoice_no(d["invoice_date"],seq)
             c=db(); cur=c.execute("""INSERT INTO invoices(invoice_no,invoice_date,supply_date,customer_id,salesperson,quote_ref,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,created_by,created_at)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
-            iid=cur.lastrowid
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(number,d["invoice_date"],d["supply_date"],d["customer_id"],d["salesperson"],d["quote_ref"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+            iid=cur.fetchone()["id"]
             for line in d["lines"]: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,*line))
             c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_sequence'",(str(seq+1),)); c.commit(); c.close()
             log("INVOICE_ISSUED",number); return redirect(url_for("invoice_detail",iid=iid))
         except Exception as e:
+            try: c.rollback(); c.close()
+            except Exception: pass
             flash("Could not create invoice: "+str(e)); return redirect("/invoice/new")
     return _render_invoice_form()
 
@@ -780,6 +836,8 @@ def edit_invoice(iid):
             log("INVOICE_UPDATED",inv["invoice_no"]); flash("Invoice updated.")
             return redirect(url_for("invoice_detail",iid=iid))
         except Exception as e:
+            try: c.rollback(); c.close()
+            except Exception: pass
             flash("Could not update invoice: "+str(e)); return redirect(url_for("edit_invoice",iid=iid))
     return _render_invoice_form(inv=inv,items=items)
 
@@ -897,13 +955,15 @@ def new_quotation():
             status=request.form.get("status") or "Draft"
             if status not in QUOTATION_STATUSES or status=="Converted": status="Draft"
             c=db(); cur=c.execute("""INSERT INTO quotations(quotation_no,quotation_date,valid_until,customer_id,salesperson,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,status,created_by,created_at)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,d["quotation_date"],d["valid_until"],d["customer_id"],d["salesperson"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],status,session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
-            qid=cur.lastrowid
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(number,d["quotation_date"],d["valid_until"],d["customer_id"],d["salesperson"],d["customer_po"],d["delivery_address"],d["payment_mode"],d["terms"],d["subtotal"],d["vat"],d["total"],d["amount_words"],status,session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+            qid=cur.fetchone()["id"]
             for line in d["lines"]: c.execute("INSERT INTO quotation_items(quotation_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(qid,*line))
             c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_quotation_sequence'",(str(seq+1),)); c.commit(); c.close()
             log("QUOTATION_CREATED",number); flash("Quotation created.")
             return redirect(url_for("quotation_detail",qid=qid))
         except Exception as e:
+            try: c.rollback(); c.close()
+            except Exception: pass
             flash("Could not create quotation: "+str(e)); return redirect("/quotation/new")
     return _render_quotation_form()
 
@@ -937,6 +997,8 @@ def edit_quotation(qid):
             log("QUOTATION_UPDATED",q["quotation_no"]); flash("Quotation updated.")
             return redirect(url_for("quotation_detail",qid=qid))
         except Exception as e:
+            try: c.rollback(); c.close()
+            except Exception: pass
             flash("Could not update quotation: "+str(e)); return redirect(url_for("edit_quotation",qid=qid))
     return _render_quotation_form(q=q,items=items)
 
@@ -985,8 +1047,8 @@ def quotation_convert(qid):
         seq=int(seq_raw); items=c.execute("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY id",(qid,)).fetchall()
         today=date.today().isoformat(); number=make_invoice_no(today,seq)
         cur=c.execute("""INSERT INTO invoices(invoice_no,invoice_date,supply_date,customer_id,salesperson,quote_ref,customer_po,delivery_address,payment_mode,terms,subtotal,vat,total,amount_words,created_by,created_at)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(number,today,today,q["customer_id"],q["salesperson"],q["quotation_no"],q["customer_po"],q["delivery_address"],q["payment_mode"],q["terms"],q["subtotal"],q["vat"],q["total"],q["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
-        iid=cur.lastrowid
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(number,today,today,q["customer_id"],q["salesperson"],q["quotation_no"],q["customer_po"],q["delivery_address"],q["payment_mode"],q["terms"],q["subtotal"],q["vat"],q["total"],q["amount_words"],session["username"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+        iid=cur.fetchone()["id"]
         for it in items: c.execute("INSERT INTO invoice_items(invoice_id,item_code,description,unit_price,qty,extended) VALUES(%s,%s,%s,%s,%s,%s)",(iid,it["item_code"],it["description"],it["unit_price"],it["qty"],it["extended"]))
         c.execute("UPDATE quotations SET status='Converted',converted_invoice_id=%s WHERE id=%s",(iid,qid))
         c.execute("UPDATE settings SET setting_value=%s WHERE setting_key='next_sequence'",(str(seq+1),))
@@ -1034,7 +1096,7 @@ def _preview_number(vals):
     return "%s_%s_%05d" % (date.today().strftime("%y%b").upper(),code,seq)
 
 def preview_invoice_data(vals):
-    """Sample invoice used by the Settings live preview (never written to MySQL)."""
+    """Sample invoice used by the Settings live preview (never written to the database)."""
     today=date.today().isoformat()
     items=[
         {"item_code":"SAMPLE-1","description":"Sample product line","unit_price":650.0,"qty":2,"extended":1300.0},
@@ -1101,7 +1163,7 @@ def settings():
     if request.method=="POST":
         keys=["company_tin","company_name","company_address","company_phone","footer","bank_text","vat_rate","company_code","next_sequence","next_quotation_sequence","br_text","invoice_template","quotation_template"]
         c=db()
-        for k in keys:c.execute("INSERT INTO settings(setting_key,setting_value) VALUES(%s,%s) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",(k,request.form.get(k,"")))
+        for k in keys:c.execute("INSERT INTO settings(setting_key,setting_value) VALUES(%s,%s) ON CONFLICT (setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value",(k,request.form.get(k,"")))
         c.commit(); c.close(); log("SETTINGS_UPDATE","Company/invoice settings updated"); flash("Settings saved.")
         return redirect("/settings")
     vals={k:setting(k) for k in SETTING_KEYS}
@@ -1113,7 +1175,22 @@ def logs():
     c=db(); rows=c.execute("SELECT * FROM logs ORDER BY id DESC LIMIT 500").fetchall(); c.close()
     return render_template("logs.html", active="logs", rows=rows)
 
-init_db()
+@app.errorhandler(psycopg.Error)
+def _database_unavailable(e):
+    print("database error: %s" % e,flush=True)
+    # Set CITL_DB_DEBUG=1 to print the real reason on the page; useful while
+    # wiring up a hosted database. Leave it unset in normal use.
+    detail=str(e) if os.environ.get("CITL_DB_DEBUG","0")=="1" else None
+    return render_template("db_error.html",detail=detail), 503
+
+# If the database is unreachable we still start so the platform health check can
+# pass and the operator sees a readable page instead of a restart loop.
+try:
+    init_db()
+except Exception as _startup_error:
+    print("init_db failed at startup: %s" % _startup_error,flush=True)
+
 if __name__=="__main__":
-    # Accessible to computers on the same office network.
-    app.run(host="0.0.0.0",port=5000,debug=False)
+    # Accessible to computers on the same office network. On Render/PaaS the
+    # platform supplies PORT and runs the app through gunicorn instead.
+    app.run(host="0.0.0.0",port=PORT,debug=False)
